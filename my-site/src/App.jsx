@@ -603,11 +603,13 @@ function CustomerRequestsPage({ onBack }) {
   const [savingId, setSavingId] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [live, setLive] = useState(false);
   const [rating, setRating] = useState({});
   const [reviewText, setReviewText] = useState({});
 
-  const load = useCallback(async () => {
-    setLoading(true); setError("");
+  const load = useCallback(async (quiet) => {
+    if (!quiet) setLoading(true);
+    setError("");
     const { data, error: rpcError } = await supabase.rpc("get_my_requests_with_responses");
     if (rpcError) setError(rpcError.message);
     else setRequests(data || []);
@@ -615,6 +617,33 @@ function CustomerRequestsPage({ onBack }) {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  /* Live updates: a worker replying, or a request status changing,
+     refreshes this list without a page reload. Realtime only sends rows
+     the customer is allowed to read (replies to their own requests), and
+     worker_request_responses must be in the realtime publication —
+     see supabase-live-updates.sql. */
+  useEffect(() => {
+    const channel = supabase
+      .channel("my-requests-live")
+      .on("postgres_changes", { event: "*", schema: "public", table: "worker_request_responses" }, () => {
+        setNotice("New worker reply — list updated.");
+        void load(true);
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "service_requests" }, () => {
+        void load(true);
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") setLive(true);
+        else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setLive(false);
+          setError("Live updates are unavailable. Use Refresh to check for new replies.");
+          setLoading(false);
+        }
+      });
+
+    return () => { void supabase.removeChannel(channel); };
+  }, [load]);
 
   const act = async (requestId, fn, ...args) => {
     setSavingId(requestId); setError(""); setNotice("");
@@ -644,8 +673,16 @@ function CustomerRequestsPage({ onBack }) {
   return (
     <div className="page container">
       {onBack && <button className="back" onClick={onBack}>← Back</button>}
-      <h1 className="page-title">My requests</h1>
-      <p className="intro">Worker replies, prices and — once you accept someone — their phone number.</p>
+      <div className="dashboard-heading">
+        <div>
+          <h1 className="page-title">My requests</h1>
+          <p className="intro">Worker replies, prices and — once you accept someone — their phone number.</p>
+        </div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <span className="hint">{live ? "● Live" : "○ Not live"}</span>
+          <button className="btn btn-outline btn-small" onClick={() => void load()} disabled={loading}>Refresh</button>
+        </div>
+      </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="success" role="status">{notice}</p>}
       {loading && <p className="hint">Loading your requests…</p>}
@@ -721,9 +758,11 @@ function WorkerDashboard({ user }) {
     setError("");
     if (workerError) { setError(workerError.message); setLoading(false); return; }
     setWorkerProfile(worker);
-    if (worker?.approval_status !== "approved") {
-      setRequests([]); setLoading(false); return;
-    }
+    // Approval is skipped for now — workers see matching requests
+    // without waiting for approval, so Accept / Bargain can be tested.
+    // To bring approval back later, re-add the
+    //   if (worker?.approval_status !== "approved") { ... return; }
+    // check here, in the SQL policies, and in accept_service_request.
 
     const [{ data: jobs, error: jobsError }, { data: ownResponses, error: responsesError }] = await Promise.all([
       supabase.from("service_requests").select("id, customer_id, service, description, area, city, urgency, scheduled_date, status, accepted_by, created_at")
@@ -793,9 +832,9 @@ function WorkerDashboard({ user }) {
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="success" role="status">{notice}</p>}
       {workerProfile && workerProfile.approval_status !== "approved" && (
-        <div className="empty-state"><h2>Profile awaiting approval</h2><p>Nearby customer requests will appear here once your worker profile is approved.</p></div>
+        <p className="hint">Approval is skipped for now — you can accept and bargain on requests straight away.</p>
       )}
-      {workerProfile?.approval_status === "approved" && !loading && requests.length === 0 && (
+      {!loading && requests.length === 0 && (
         <div className="empty-state"><h2>No matching requests in your city yet</h2><p>New requests for your listed services in {workerProfile.area} will appear here live.</p></div>
       )}
       {loading && <p className="hint">Loading nearby requests…</p>}
