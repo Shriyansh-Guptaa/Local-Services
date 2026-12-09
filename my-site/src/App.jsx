@@ -1,7 +1,10 @@
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "./lib/supabaseClient";
+import { getCityForCoordinates, getCurrentLocation } from "./lib/location";
 import "./App.css";
+
+const MapView = lazy(() => import("./components/MapView"));
 
 const BRAND = "Local Services"; // change to your app's name
 
@@ -406,6 +409,8 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of a
   const [date, setDate] = useState("");
   const [done, setDone] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [currentLocation, setCurrentLocation] = useState(null);
   const [error, setError] = useState("");
 
   const serviceName = service === "Other" ? otherText.trim() : service;
@@ -438,9 +443,10 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of a
           </label>
 
           <label>
-            Location
-            <input type="text" value={location} onChange={(e) => { setLocation(e.target.value); setDone(false); }} placeholder="Enter your area" />
+            Service address or area
+            <input type="text" value={location} onChange={(e) => { setLocation(e.target.value); setDone(false); }} placeholder="e.g. Arera Colony, Bhopal" />
           </label>
+          <p className="hint">We’ll ask for your current location each time you send a request so we can match workers in your city. Your entered service area and city are shared with matching workers.</p>
 
           <UrgencyField
             urgency={urgency}
@@ -451,17 +457,41 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of a
           />
 
           <button className="btn" disabled={!ready || saving || done} onClick={async () => {
-            setSaving(true); setError("");
-            try { await onSubmit({ service: serviceName, problem, location, urgency, scheduled_date: date || null }); setDone(true); }
-            catch (e) { setError(e.message); }
-            finally { setSaving(false); }
-          }}>{saving ? "Saving…" : done ? "Request sent" : "Find workers"}</button>
+            setSaving(true); setLocating(true); setError("");
+            setCurrentLocation(null);
+            try {
+              const coordinates = await getCurrentLocation();
+              setCurrentLocation(coordinates);
+              const city = await getCityForCoordinates(coordinates);
+              setCurrentLocation({ ...coordinates, city });
+              setLocating(false);
+              await onSubmit({
+                service: serviceName,
+                problem,
+                location: location.trim(),
+                city,
+                urgency,
+                scheduled_date: date || null,
+              });
+              setDone(true);
+            } catch (submitError) {
+              setError(submitError.message || "Could not send your request. Please try again.");
+            } finally {
+              setLocating(false);
+              setSaving(false);
+            }
+          }}>{locating ? "Checking your location…" : saving ? "Sending request…" : done ? "Request sent" : "Find workers"}</button>
 
           {error && <p className="form-error" role="alert">{error}</p>}
+          {currentLocation && (
+            <Suspense fallback={<p className="hint">Loading map preview…</p>}>
+              <MapView location={currentLocation} />
+            </Suspense>
+          )}
 
           {done && (
             <p className="success">
-              ✅ Your request has been sent to approved workers in {location}.
+              ✅ Your request has been sent to approved {serviceName.toLowerCase()} workers in {currentLocation?.city || "your city"}.
               {urgency === "scheduled" && ` Scheduled for ${formatDate(date)}.`}
             </p>
           )}
@@ -529,6 +559,7 @@ function WorkerPage({ onBack, onSubmit, notice }) {
             Area you work in
             <input type="text" value={area} onChange={(e) => { setArea(e.target.value); setDone(false); }} placeholder="e.g. Arera Colony, Bhopal" />
           </label>
+          <p className="hint">Include your city as a comma-separated part of the area (for example, “Arera Colony, Bhopal”) to receive matching requests across that city.</p>
 
           <label>
             When can you work?
@@ -573,13 +604,13 @@ function WorkerDashboard({ user }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  const loadRequests = async () => {
-    setLoading(true); setError("");
+  const loadRequests = useCallback(async () => {
     const { data: worker, error: workerError } = await supabase
       .from("worker_profiles")
       .select("area, approval_status, skills")
       .eq("id", user.id)
       .maybeSingle();
+    setError("");
     if (workerError) { setError(workerError.message); setLoading(false); return; }
     setWorkerProfile(worker);
     if (worker?.approval_status !== "approved") {
@@ -587,7 +618,7 @@ function WorkerDashboard({ user }) {
     }
 
     const [{ data: jobs, error: jobsError }, { data: ownResponses, error: responsesError }] = await Promise.all([
-      supabase.from("service_requests").select("id, customer_id, service, description, area, urgency, scheduled_date, status, accepted_by, created_at")
+      supabase.from("service_requests").select("id, customer_id, service, description, area, city, urgency, scheduled_date, status, accepted_by, created_at")
         .order("created_at", { ascending: false }),
       supabase.from("worker_request_responses").select("request_id, status, offer_price, message")
         .eq("worker_id", user.id),
@@ -599,9 +630,27 @@ function WorkerDashboard({ user }) {
       setResponses(Object.fromEntries((ownResponses || []).map((response) => [response.request_id, response])));
     }
     setLoading(false);
-  };
+  }, [user.id]);
 
-  useEffect(() => { loadRequests(); }, [user.id]);
+  useEffect(() => {
+    const channel = supabase
+      .channel(`service-requests-${user.id}`)
+      .on("postgres_changes", {
+        event: "INSERT",
+        schema: "public",
+        table: "service_requests",
+      }, () => { void loadRequests(); })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          void loadRequests();
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setError("Live request updates are unavailable. Use Refresh to check for new requests.");
+          setLoading(false);
+        }
+      });
+
+    return () => { void supabase.removeChannel(channel); };
+  }, [user.id, loadRequests]);
 
   const respond = async (requestId, status, offer = null) => {
     setSavingId(requestId); setError(""); setNotice("");
@@ -629,9 +678,9 @@ function WorkerDashboard({ user }) {
       <div className="dashboard-heading">
         <div>
           <h1 className="page-title">Service requests near you</h1>
-          <p className="intro">Requests in your work area: {workerProfile?.area || "area not set"}</p>
+          <p className="intro">Live requests matching your city and service area: {workerProfile?.area || "area not set"}</p>
         </div>
-        <button className="btn btn-outline btn-small" onClick={loadRequests} disabled={loading}>Refresh</button>
+        <button className="btn btn-outline btn-small" onClick={() => { setLoading(true); void loadRequests(); }} disabled={loading}>Refresh</button>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="success" role="status">{notice}</p>}
@@ -639,7 +688,7 @@ function WorkerDashboard({ user }) {
         <div className="empty-state"><h2>Profile awaiting approval</h2><p>Nearby customer requests will appear here once your worker profile is approved.</p></div>
       )}
       {workerProfile?.approval_status === "approved" && !loading && requests.length === 0 && (
-        <div className="empty-state"><h2>No requests in your area yet</h2><p>New customer requests for {workerProfile.area} will appear here.</p></div>
+        <div className="empty-state"><h2>No matching requests in your city yet</h2><p>New requests for your listed services in {workerProfile.area} will appear here live.</p></div>
       )}
       {loading && <p className="hint">Loading nearby requests…</p>}
       <div className="request-table-wrap">
@@ -653,7 +702,7 @@ function WorkerDashboard({ user }) {
               <tr>
                 <td><strong>{request.service}</strong><span className="table-subtext">{request.urgency}</span></td>
                 <td>{request.description}</td>
-                <td>{request.area}<span className="table-subtext">{request.scheduled_date ? formatDate(request.scheduled_date) : "Flexible date"}</span></td>
+                <td>{request.area}, {request.city}<span className="table-subtext">{request.scheduled_date ? formatDate(request.scheduled_date) : "Flexible date"}</span></td>
                 <td>{request.accepted_by === user.id ? "Accepted by you" : response?.status === "counteroffer" ? `Offer sent · ₹${response.offer_price}` : response?.status || "Awaiting response"}
                   {response?.message && <span className="table-subtext">{response.message}</span>}
                 </td>
@@ -756,6 +805,7 @@ export default function App() {
       service: request.service,
       description: request.problem,
       area: request.location,
+      city: request.city,
       urgency: request.urgency,
       scheduled_date: request.scheduled_date,
     });

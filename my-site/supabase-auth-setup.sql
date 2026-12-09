@@ -78,14 +78,15 @@ create policy "Workers can update own pending profile" on public.worker_profiles
     (select auth.uid()) = id and approval_status = 'pending'
   );
 
--- Customer job requests. Worker visibility is limited to approved workers
--- with a matching skill and work area (case and outer spaces ignored).
+-- Customer job requests. Matching requests are visible to approved workers
+-- whose registered area includes the request city and whose skills match.
 create table if not exists public.service_requests (
   id uuid primary key default gen_random_uuid(),
   customer_id uuid not null references public.profiles(id) on delete cascade,
   service text not null,
   description text not null,
   area text not null,
+  city text,
   urgency text not null check (urgency in ('normal', 'scheduled', 'sameday', 'emergency')),
   scheduled_date date,
   status text not null default 'open' check (status in ('open', 'accepted', 'completed', 'cancelled')),
@@ -95,6 +96,7 @@ create table if not exists public.service_requests (
 
 alter table public.service_requests add column if not exists status text not null default 'open';
 alter table public.service_requests add column if not exists accepted_by uuid references public.profiles(id) on delete set null;
+alter table public.service_requests add column if not exists city text;
 
 alter table public.service_requests enable row level security;
 grant select, insert on public.service_requests to authenticated;
@@ -102,6 +104,7 @@ drop policy if exists "Customers can create own service requests" on public.serv
 create policy "Customers can create own service requests" on public.service_requests
   for insert to authenticated with check (
     customer_id = (select auth.uid())
+    and nullif(btrim(city), '') is not null
     and exists (
       select 1 from public.profiles p
       where p.id = (select auth.uid()) and p.role = 'customer'
@@ -115,7 +118,11 @@ create policy "Customers and matching workers can view requests" on public.servi
       select 1 from public.worker_profiles wp
       where wp.id = (select auth.uid())
         and wp.approval_status = 'approved'
-        and lower(btrim(wp.area)) = lower(btrim(service_requests.area))
+        and exists (
+          select 1
+          from unnest(string_to_array(coalesce(wp.area, ''), ',')) as worker_city(name)
+          where lower(btrim(worker_city.name)) = lower(btrim(service_requests.city))
+        )
         and (
           coalesce(cardinality(wp.skills), 0) = 0
           or exists (
@@ -126,6 +133,20 @@ create policy "Customers and matching workers can view requests" on public.servi
         and (service_requests.status = 'open' or service_requests.accepted_by = (select auth.uid()))
     )
   );
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (
+       select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime'
+         and schemaname = 'public'
+         and tablename = 'service_requests'
+     ) then
+    execute 'alter publication supabase_realtime add table public.service_requests';
+  end if;
+end;
+$$;
 
 -- Each nearby worker records their own response to a request.
 create table if not exists public.worker_request_responses (
@@ -159,11 +180,15 @@ create policy "Approved workers can respond to matching requests" on public.work
     and exists (
       select 1
       from public.worker_profiles wp
-      join public.service_requests sr
-        on lower(btrim(wp.area)) = lower(btrim(sr.area))
+      join public.service_requests sr on true
       where wp.id = (select auth.uid())
         and wp.approval_status = 'approved'
         and sr.id = worker_request_responses.request_id
+        and exists (
+          select 1
+          from unnest(string_to_array(coalesce(wp.area, ''), ',')) as worker_city(name)
+          where lower(btrim(worker_city.name)) = lower(btrim(sr.city))
+        )
         and (
           coalesce(cardinality(wp.skills), 0) = 0
           or exists (
@@ -182,11 +207,15 @@ create policy "Workers can update own matching responses" on public.worker_reque
     and exists (
       select 1
       from public.worker_profiles wp
-      join public.service_requests sr
-        on lower(btrim(wp.area)) = lower(btrim(sr.area))
+      join public.service_requests sr on true
       where wp.id = (select auth.uid())
         and wp.approval_status = 'approved'
         and sr.id = worker_request_responses.request_id
+        and exists (
+          select 1
+          from unnest(string_to_array(coalesce(wp.area, ''), ',')) as worker_city(name)
+          where lower(btrim(worker_city.name)) = lower(btrim(sr.city))
+        )
         and (
           coalesce(cardinality(wp.skills), 0) = 0
           or exists (
@@ -218,7 +247,11 @@ begin
       select 1 from public.worker_profiles wp
       where wp.id = v_worker_id
         and wp.approval_status = 'approved'
-        and lower(btrim(wp.area)) = lower(btrim(sr.area))
+        and exists (
+          select 1
+          from unnest(string_to_array(coalesce(wp.area, ''), ',')) as worker_city(name)
+          where lower(btrim(worker_city.name)) = lower(btrim(sr.city))
+        )
         and (
           coalesce(cardinality(wp.skills), 0) = 0
           or exists (
