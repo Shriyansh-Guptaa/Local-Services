@@ -105,3 +105,56 @@
 @media (max-width: 520px) {
   .grid-4, .steps { grid-template-columns: 1fr; }
 }
+
+/* ---------- Role / customer / worker pages ---------- */
+.page { padding: 48px 0 72px; min-height: 70vh; }
+.page-title { font-size: clamp(1.6rem, 3.5vw, 2.4rem); line-height: 1.2; margin-bottom: 12px; }
+.intro.center { margin-bottom: 32px; }
+.back { background: none; border: 0; color: var(--primary); font-weight: 600; cursor: pointer; padding: 0; margin-bottom: 18px; }
+.back:hover { text-decoration: underline; }
+
+.role-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; max-width: 760px; }
+.role-card { text-align: left; background: var(--soft); border: 2px solid transparent; border-radius: var(--radius); padding: 32px; cursor: pointer; font: inherit; color: inherit; transition: transform .2s, border-color .2s, box-shadow .2s; }
+.role-card:hover { transform: translateY(-4px); border-color: var(--primary); box-shadow: 0 10px 24px rgba(75,69,178,.18); }
+.role-icon { font-size: 2.6rem; display: block; margin-bottom: 12px; }
+.role-card h3 { font-size: 1.3rem; margin-bottom: 6px; }
+.role-card p { color: var(--muted); }
+
+.choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin: 24px 0; }
+.choice { display: flex; align-items: center; gap: 12px; background: #fff; border: 2px solid #dcdaf2; border-radius: var(--radius); padding: 16px; font-weight: 600; color: var(--ink); cursor: pointer; text-align: left; transition: border-color .2s, background .2s; }
+.choice:hover { border-color: var(--primary); }
+.choice.selected { border-color: var(--primary); background: var(--soft); }
+.choice-icon { font-size: 1.5rem; }
+
+.text-input { width: 100%; max-width: 460px; padding: 12px 14px; border: 1px solid #d5d3ee; border-radius: 10px; font: inherit; margin-bottom: 20px; }
+.text-input:focus, .form-card input:focus, .form-card select:focus, .form-card textarea:focus { outline: 2px solid var(--primary); border-color: transparent; }
+
+.form-card { max-width: 520px; background: #fff; border: 1px solid #e3e1f5; border-radius: var(--radius); padding: 26px; box-shadow: 0 12px 34px rgba(75,69,178,.1); display: grid; gap: 14px; }
+.form-card label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; }
+.form-card input, .form-card select, .form-card textarea { padding: 10px 12px; border: 1px solid #d5d3ee; border-radius: 10px; font: inherit; font-weight: 400; resize: none; }
+.btn:disabled { background: #b9b7de; cursor: not-allowed; }
+
+@media (max-width: 700px) {
+  .role-grid { grid-template-columns: 1fr; }
+}
+
+/* ---------- Calendar popup ---------- */
+.date-btn { text-align: left; padding: 10px 12px; border: 2px dashed var(--primary); border-radius: 10px; background: var(--bg-alt); color: var(--primary); font-weight: 600; cursor: pointer; }
+.date-btn:hover { background: var(--soft); }
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: rgba(27, 31, 59, .5); padding: 16px; }
+.modal { width: min(340px, 100%); background: #fff; border-radius: var(--radius); padding: 22px; box-shadow: 0 20px 50px rgba(0,0,0,.3); display: grid; gap: 14px; }
+.modal h3 { font-size: 1.1rem; }
+
+.cal-head { display: flex; align-items: center; justify-content: space-between; }
+.cal-nav { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--soft); color: var(--primary); font-size: 1.2rem; cursor: pointer; }
+.cal-nav:disabled { opacity: .35; cursor: not-allowed; }
+
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.cal-dow { font-size: .75rem; font-weight: 700; color: var(--muted); padding: 4px 0; }
+.cal-day { aspect-ratio: 1; border: 0; border-radius: 50%; background: transparent; font-weight: 600; color: var(--ink); cursor: pointer; }
+.cal-day:hover:not(:disabled) { background: var(--soft); }
+.cal-day:disabled { color: #c9c9d8; cursor: not-allowed; font-weight: 400; }
+.cal-day.today { outline: 2px solid var(--soft); }
+.cal-day.selected { background: var(--primary); color: #fff; }
+.cal-note { font-size: .85rem; color: var(--muted); }
