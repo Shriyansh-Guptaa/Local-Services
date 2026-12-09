@@ -27,6 +27,10 @@ const SERVICE_OPTIONS = [
   { icon: "➕", name: "Other" },
 ];
 
+// Workers can ONLY choose from these — no "Other", no free text.
+// Customers can still pick "Other" for a service (see SERVICE_OPTIONS).
+const WORKER_OPTIONS = SERVICE_OPTIONS.filter((o) => o.name !== "Other");
+
 const EXISTING = [
   "Offline searching and referrals",
   "Online discovery with inconsistent options",
@@ -80,10 +84,10 @@ function Card({ icon, title, text }) {
   );
 }
 
-function ChoiceGrid({ selected, onSelect }) {
+function ChoiceGrid({ selected, onSelect, options = SERVICE_OPTIONS }) {
   return (
     <div className="choice-grid job-tile-grid">
-      {SERVICE_OPTIONS.map((o) => (
+      {options.map((o) => (
         <button
           key={o.name}
           className={`choice ${selected === o.name ? "selected" : ""}`}
@@ -505,7 +509,6 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of a
 
 function WorkerPage({ onBack, onSubmit, notice }) {
   const [profession, setProfession] = useState("");
-  const [otherText, setOtherText] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [area, setArea] = useState("");
@@ -518,7 +521,7 @@ function WorkerPage({ onBack, onSubmit, notice }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const professionName = profession === "Other" ? otherText.trim() : profession;
+  const professionName = profession;
   const ready = professionName && name.trim() && phone.trim() && area.trim() && email.trim() && password.length >= 6;
 
   return (
@@ -526,17 +529,8 @@ function WorkerPage({ onBack, onSubmit, notice }) {
       <button className="back" onClick={onBack}>← Back</button>
       <h1 className="page-title">What is your profession?</h1>
 
-      <ChoiceGrid selected={profession} onSelect={(p) => { setProfession(p); setDone(false); }} />
-
-      {profession === "Other" && (
-        <input
-          className="text-input"
-          type="text"
-          placeholder="Enter your profession"
-          value={otherText}
-          onChange={(e) => setOtherText(e.target.value)}
-        />
-      )}
+      <ChoiceGrid selected={profession} options={WORKER_OPTIONS} onSelect={(p) => { setProfession(p); setDone(false); }} />
+      <p className="hint">Choose one of the available professions — there is no custom option.</p>
 
       {profession && (
         <div className="form-card">
@@ -875,10 +869,123 @@ function WorkerDashboard({ user }) {
   );
 }
 
+/* ---------- Page: profile ---------- */
+
+function ProfilePage({ user, onBack }) {
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [area, setArea] = useState("");
+  const [availability, setAvailability] = useState("Anytime");
+  const [experience, setExperience] = useState("");
+  const [pricing, setPricing] = useState("");
+  const [skill, setSkill] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    const { data, error: rpcError } = await supabase.rpc("get_my_profile_stats");
+    if (rpcError) setError(rpcError.message);
+    else if (data && data[0]) {
+      const s = data[0];
+      setStats(s);
+      setName(s.full_name || "");
+      setPhone(s.phone || "");
+      setArea(s.area || "");
+      setAvailability(s.availability || "Anytime");
+      setExperience(s.experience ?? "");
+      setPricing(s.pricing ?? "");
+      setSkill(
+        s.skills && WORKER_OPTIONS.some((o) => o.name === s.skills[0])
+          ? s.skills[0]
+          : WORKER_OPTIONS[0].name
+      );
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true); setError(""); setNotice("");
+    const { error: rpcError } = await supabase.rpc("update_my_profile", {
+      p_full_name: name.trim() || null,
+      p_phone: phone.trim() || null,
+      p_skills: stats?.role === "worker" && skill.trim() ? [skill.trim()] : null,
+      p_area: stats?.role === "worker" ? (area.trim() || null) : null,
+      p_availability: stats?.role === "worker" ? availability : null,
+      p_experience: stats?.role === "worker" && experience !== "" ? Number(experience) : null,
+      p_pricing: stats?.role === "worker" && pricing !== "" ? Number(pricing) : null,
+    });
+    if (rpcError) setError(rpcError.message);
+    else { setNotice("Profile saved."); await load(); }
+    setSaving(false);
+  };
+
+  if (loading) return <div className="page container"><p className="hint">Loading your profile…</p></div>;
+  if (!stats) return <div className="page container"><p className="form-error" role="alert">{error || "Could not load your profile."}</p></div>;
+
+  const isWorker = stats.role === "worker";
+  return (
+    <div className="page container">
+      {onBack && <button className="back" onClick={onBack}>← Back</button>}
+      <h1 className="page-title">My profile</h1>
+      <p className="intro">{user.email} · {isWorker ? "Worker" : "Customer"}{isWorker && stats.approval_status ? ` · ${stats.approval_status}` : ""}</p>
+
+      <div className="grid grid-3" style={{ marginBottom: 20 }}>
+        <div className="card"><h3>{isWorker ? stats.works_done : stats.requests_completed}</h3><p>{isWorker ? "Works done" : "Jobs completed"}</p></div>
+        <div className="card"><h3>{isWorker ? stats.works_accepted : stats.requests_sent}</h3><p>{isWorker ? "Jobs accepted" : "Requests sent"}</p></div>
+        <div className="card"><h3>{stats.avg_rating ? `${stats.avg_rating}★` : "—"}</h3><p>{isWorker ? `Rating · ${stats.review_count} review${stats.review_count === 1 ? "" : "s"}` : "Your rating as a worker"}</p></div>
+      </div>
+
+      <form className="form-card" onSubmit={save}>
+        <h3>Edit profile</h3>
+        <label>Full name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
+        <label>Phone number<input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required /></label>
+        {isWorker && (
+          <>
+            <label>Profession / skill
+              <select value={skill} onChange={(e) => setSkill(e.target.value)}>
+                {WORKER_OPTIONS.map((o) => <option key={o.name} value={o.name}>{o.name}</option>)}
+              </select>
+            </label>
+            <p className="hint">Choose one of the available professions — there is no custom option.</p>
+            <label>Area you work in<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Arera Colony, Bhopal" /></label>
+            <label>When can you work?<select value={availability} onChange={(e) => setAvailability(e.target.value)}>{["Anytime", "Weekdays", "Weekends", "Evenings only", "Part-time"].map((a) => <option key={a}>{a}</option>)}</select></label>
+            <label>Years of experience<input type="number" min="0" value={experience} onChange={(e) => setExperience(e.target.value)} /></label>
+            <label>Starting price (INR)<input type="number" min="0" value={pricing} onChange={(e) => setPricing(e.target.value)} placeholder="e.g. 500" /></label>
+          </>
+        )}
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {notice && <p className="success" role="status">{notice}</p>}
+        <button className="btn" disabled={saving}>{saving ? "Saving…" : "Save profile"}</button>
+      </form>
+
+      {isWorker && (
+        <div style={{ marginTop: 24 }}>
+          <h3>Reviews</h3>
+          {(stats.reviews || []).length === 0 && <p className="hint">No reviews yet — they will appear here after you complete jobs.</p>}
+          {(stats.reviews || []).map((r, i) => (
+            <div key={i} className="form-card" style={{ marginTop: 12 }}>
+              <strong>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}</strong>
+              <span className="table-subtext">{r.customer_name || "Customer"}</span>
+              {r.comment && <p>{r.comment}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------- App ---------- */
 
 export default function App() {
-  const [view, setView] = useState("home"); // home | authChoice | login | role | customerSignup | worker | myRequests
+  const [view, setView] = useState("home"); // home | authChoice | login | role | customerSignup | worker | myRequests | profile
   const [menuOpen, setMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem("local-services-theme") === "dark");
   const [session, setSession] = useState(null);
@@ -1002,6 +1109,11 @@ export default function App() {
                 {view === "myRequests" ? "New request" : "My Requests"}
               </button>
             )}
+            {session && (
+              <button className="btn btn-small btn-outline" onClick={() => { setView("profile"); setMenuOpen(false); }}>
+                👤 Profile
+              </button>
+            )}
             {session ? <button className="btn btn-small btn-outline" onClick={async () => { await supabase.auth.signOut(); setSession(null); setView("home"); }}>Sign out</button> :
               null}
           </nav>
@@ -1009,10 +1121,13 @@ export default function App() {
       </header>
 
       {session && profileLoading && <div className="page container"><p className="hint">Loading your account…</p></div>}
-      {session && !profileLoading && profile?.role === "worker" && <WorkerDashboard user={session.user} />}
+      {session && !profileLoading && profile?.role === "worker" && view !== "profile" && <WorkerDashboard user={session.user} />}
       {session && !profileLoading && !profile?.role && <div className="page container"><h1 className="page-title">Account role not found</h1><p className="intro">Your profile needs a customer or worker role before you can continue.</p></div>}
       {session && !profileLoading && profile?.role === "customer" && view === "myRequests" && (
         <CustomerRequestsPage onBack={() => setView("home")} />
+      )}
+      {session && !profileLoading && view === "profile" && (
+        <ProfilePage user={session.user} onBack={() => setView("home")} />
       )}
 
       {!session && view === "authChoice" && <AuthChoicePage
@@ -1036,7 +1151,7 @@ export default function App() {
       />}
       {!session && view === "worker" && <WorkerPage onBack={() => setView("role")} onSubmit={submitWorker} notice={authError} />}
 
-      {((!session && view === "home") || (session && !profileLoading && profile?.role === "customer" && view !== "myRequests")) && (
+      {((!session && view === "home") || (session && !profileLoading && profile?.role === "customer" && view !== "myRequests" && view !== "profile")) && (
         <main id="top">
           {/* Hero */}
           <section className="hero">
