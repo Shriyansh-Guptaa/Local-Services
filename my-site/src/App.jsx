@@ -593,6 +593,114 @@ function WorkerPage({ onBack, onSubmit, notice }) {
   );
 }
 
+/* ---------- Page: customer — My Requests ---------- */
+/* Shows the customer's own requests with every worker reply.
+   Phone is only returned by the RPC after that worker is accepted. */
+
+function CustomerRequestsPage({ onBack }) {
+  const [requests, setRequests] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [rating, setRating] = useState({});
+  const [reviewText, setReviewText] = useState({});
+
+  const load = useCallback(async () => {
+    setLoading(true); setError("");
+    const { data, error: rpcError } = await supabase.rpc("get_my_requests_with_responses");
+    if (rpcError) setError(rpcError.message);
+    else setRequests(data || []);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (requestId, fn, ...args) => {
+    setSavingId(requestId); setError(""); setNotice("");
+    const { error: rpcError } = await supabase.rpc(fn, ...args);
+    if (rpcError) setError(rpcError.message);
+    else { setNotice("Done."); await load(); }
+    setSavingId(null);
+  };
+
+  const submitReview = async (request) => {
+    const r = Number(rating[request.request_id]);
+    if (!r || r < 1 || r > 5) { setError("Pick a rating from 1 to 5 stars."); return; }
+    setSavingId(request.request_id); setError(""); setNotice("");
+    const { data: { user } } = await supabase.auth.getUser();
+    const { error: insertError } = await supabase.from("service_reviews").insert({
+      request_id: request.request_id,
+      customer_id: user.id,
+      worker_id: request.accepted_by,
+      rating: r,
+      comment: reviewText[request.request_id] || null,
+    });
+    if (insertError) setError(insertError.message);
+    else { setNotice("Thanks — your review was saved."); await load(); }
+    setSavingId(null);
+  };
+
+  return (
+    <div className="page container">
+      {onBack && <button className="back" onClick={onBack}>← Back</button>}
+      <h1 className="page-title">My requests</h1>
+      <p className="intro">Worker replies, prices and — once you accept someone — their phone number.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {notice && <p className="success" role="status">{notice}</p>}
+      {loading && <p className="hint">Loading your requests…</p>}
+      {!loading && requests.length === 0 && (
+        <div className="empty-state"><h2>No requests yet</h2><p>Send a request from the home page and worker replies will appear here.</p></div>
+      )}
+      {requests.map((request) => {
+        const accepted = (request.responses || []).find((r) => r.worker_id === request.accepted_by);
+        return (
+          <div key={request.request_id} className="form-card" style={{ marginBottom: 20 }}>
+            <h3>{request.service} · {request.status}</h3>
+            <p>{request.description}</p>
+            <p className="hint">{request.area}, {request.city}{request.scheduled_date ? ` · ${formatDate(request.scheduled_date)}` : ""} · {request.urgency}</p>
+            {accepted && (
+              <p className="success">Accepted by {accepted.worker_name || "your worker"}{accepted.worker_phone ? ` · 📞 ${accepted.worker_phone}` : ""}. Contact them to confirm a time.</p>
+            )}
+            <h4 style={{ marginTop: 16 }}>Worker replies ({(request.responses || []).length})</h4>
+            {(request.responses || []).length === 0 && <p className="hint">No replies yet — approved workers in your city will see this request live.</p>}
+            {(request.responses || []).map((r) => (
+              <div key={r.worker_id} style={{ borderTop: "1px solid var(--border)", paddingTop: 10, marginTop: 10 }}>
+                <strong>{r.worker_name || "Worker"}</strong>
+                <span className="table-subtext">{r.experience ? `${r.experience} yrs experience` : ""}{r.starting_price ? ` · from ₹${r.starting_price}` : ""}</span>
+                <p>{r.status === "counteroffer" ? `Offer: ₹${r.offer_price}` : r.status === "accepted" ? "Accepted" : "Rejected"}{r.message ? ` — ${r.message}` : ""}</p>
+                {request.status === "open" && r.status === "counteroffer" && (
+                  <button className="btn btn-small" disabled={savingId === request.request_id} onClick={() => act(request.request_id, "accept_counteroffer", { p_request_id: request.request_id, p_worker_id: r.worker_id })}>Accept ₹{r.offer_price}</button>
+                )}
+              </div>
+            ))}
+            <div className="request-actions" style={{ marginTop: 16 }}>
+              {request.status === "accepted" && (
+                <button className="btn btn-small" disabled={savingId === request.request_id} onClick={() => act(request.request_id, "complete_service_request", { p_request_id: request.request_id })}>Mark complete</button>
+              )}
+              {(request.status === "open" || request.status === "accepted") && (
+                <button className="btn btn-small btn-danger" disabled={savingId === request.request_id} onClick={() => { if (window.confirm("Cancel this request?")) void act(request.request_id, "cancel_service_request", { p_request_id: request.request_id }); }}>Cancel request</button>
+              )}
+            </div>
+            {request.status === "completed" && accepted && (
+              <div style={{ marginTop: 16 }}>
+                <h4>Rate {accepted.worker_name || "your worker"}</h4>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button key={n} type="button" className={`btn btn-small ${rating[request.request_id] === n ? "" : "btn-outline"}`} onClick={() => setRating((c) => ({ ...c, [request.request_id]: n }))}>{n}★</button>
+                  ))}
+                </div>
+                <textarea rows="2" placeholder="How was the work? (optional)" value={reviewText[request.request_id] || ""} onChange={(e) => setReviewText((c) => ({ ...c, [request.request_id]: e.target.value }))} style={{ width: "100%", marginTop: 8 }} />
+                <button className="btn btn-small" style={{ marginTop: 8 }} disabled={savingId === request.request_id} onClick={() => submitReview(request)}>Submit review</button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function WorkerDashboard({ user }) {
   const [workerProfile, setWorkerProfile] = useState(null);
   const [requests, setRequests] = useState([]);
@@ -731,7 +839,7 @@ function WorkerDashboard({ user }) {
 /* ---------- App ---------- */
 
 export default function App() {
-  const [view, setView] = useState("home"); // home | authChoice | login | role | customerSignup | worker
+  const [view, setView] = useState("home"); // home | authChoice | login | role | customerSignup | worker | myRequests
   const [menuOpen, setMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem("local-services-theme") === "dark");
   const [session, setSession] = useState(null);
@@ -811,6 +919,7 @@ export default function App() {
     });
     if (error) throw error;
     setAuthError("");
+    setView("myRequests");
   };
 
   const handleLogin = async ({ email, password }) => {
@@ -849,6 +958,11 @@ export default function App() {
             {!session && <button className="btn btn-small" onClick={() => { setView("authChoice"); setAuthError(""); setMenuOpen(false); }}>
               Get Started
             </button>}
+            {session && profile?.role === "customer" && (
+              <button className="btn btn-small" onClick={() => { setView(view === "myRequests" ? "home" : "myRequests"); setMenuOpen(false); }}>
+                {view === "myRequests" ? "New request" : "My Requests"}
+              </button>
+            )}
             {session ? <button className="btn btn-small btn-outline" onClick={async () => { await supabase.auth.signOut(); setSession(null); setView("home"); }}>Sign out</button> :
               null}
           </nav>
@@ -858,6 +972,9 @@ export default function App() {
       {session && profileLoading && <div className="page container"><p className="hint">Loading your account…</p></div>}
       {session && !profileLoading && profile?.role === "worker" && <WorkerDashboard user={session.user} />}
       {session && !profileLoading && !profile?.role && <div className="page container"><h1 className="page-title">Account role not found</h1><p className="intro">Your profile needs a customer or worker role before you can continue.</p></div>}
+      {session && !profileLoading && profile?.role === "customer" && view === "myRequests" && (
+        <CustomerRequestsPage onBack={() => setView("home")} />
+      )}
 
       {!session && view === "authChoice" && <AuthChoicePage
         onBack={() => setView("home")}
@@ -880,7 +997,7 @@ export default function App() {
       />}
       {!session && view === "worker" && <WorkerPage onBack={() => setView("role")} onSubmit={submitWorker} notice={authError} />}
 
-      {((!session && view === "home") || (session && !profileLoading && profile?.role === "customer")) && (
+      {((!session && view === "home") || (session && !profileLoading && profile?.role === "customer" && view !== "myRequests")) && (
         <main id="top">
           {/* Hero */}
           <section className="hero">
