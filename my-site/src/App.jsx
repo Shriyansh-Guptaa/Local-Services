@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { supabase } from "./lib/supabaseClient";
 import "./App.css";
 
 const BRAND = "Local Services"; // change to your app's name
@@ -58,14 +59,6 @@ const URGENCY = [
   { id: "emergency", name: "Emergency", tag: "Higher premium", text: "A higher premium applies for immediate response." },
 ];
 
-const ROADMAP = [
-  "City pilots and operational playbook",
-  "Category expansion and worker supply scaling",
-  "AI-driven matching to reduce response time",
-  "Robust Android & iOS native apps",
-  "Enterprise integrations and B2B partnerships",
-];
-
 /* ---------- Small reusable pieces ---------- */
 
 function Section({ id, title, intro, alt, children }) {
@@ -92,7 +85,7 @@ function Card({ icon, title, text }) {
 
 function ChoiceGrid({ selected, onSelect }) {
   return (
-    <div className="choice-grid">
+    <div className="choice-grid job-tile-grid">
       {SERVICE_OPTIONS.map((o) => (
         <button
           key={o.name}
@@ -309,7 +302,7 @@ function Pricing() {
 
 /* ---------- Page: choose role ---------- */
 
-function RolePage({ onPick }) {
+function RolePage({ onPick, onLogin }) {
   return (
     <div className="page container">
       <h1 className="page-title">Welcome! How would you like to use {BRAND}?</h1>
@@ -328,13 +321,14 @@ function RolePage({ onPick }) {
           <p>Join as a professional, set your own availability, and get jobs nearby.</p>
         </button>
       </div>
+      <p className="role-login">Already have an account? <button onClick={() => onLogin("customer")}>Customer login</button> · <button onClick={() => onLogin("worker")}>Worker login</button></p>
     </div>
   );
 }
 
 /* ---------- Page: customer ---------- */
 
-function CustomerPage({ onBack }) {
+function CustomerPage({ onBack, onSubmit, onRequireAuth }) {
   const [service, setService] = useState("");
   const [otherText, setOtherText] = useState("");
   const [problem, setProblem] = useState("");
@@ -342,6 +336,8 @@ function CustomerPage({ onBack }) {
   const [urgency, setUrgency] = useState("normal");
   const [date, setDate] = useState("");
   const [done, setDone] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const serviceName = service === "Other" ? otherText.trim() : service;
   const ready = serviceName && problem.trim() && location.trim() && (urgency !== "scheduled" || date);
@@ -351,7 +347,7 @@ function CustomerPage({ onBack }) {
       <button className="back" onClick={onBack}>← Back</button>
       <h1 className="page-title">What kind of assistance are you looking for?</h1>
 
-      <ChoiceGrid selected={service} onSelect={(s) => { setService(s); setDone(false); }} />
+      <ChoiceGrid selected={service} onSelect={(s) => { setService(s); setDone(false); onRequireAuth(); }} />
 
       {service === "Other" && (
         <input
@@ -385,11 +381,18 @@ function CustomerPage({ onBack }) {
             onChange={() => setDone(false)}
           />
 
-          <button className="btn" disabled={!ready} onClick={() => setDone(true)}>Find workers</button>
+          <button className="btn" disabled={!ready || saving} onClick={async () => {
+            setSaving(true); setError("");
+            try { await onSubmit({ service: serviceName, problem, location, urgency, scheduled_date: date || null }); setDone(true); }
+            catch (e) { setError(e.message); }
+            finally { setSaving(false); }
+          }}>{saving ? "Saving…" : "Find workers"}</button>
+
+          {error && <p className="form-error" role="alert">{error}</p>}
 
           {done && (
             <p className="success">
-              ✅ Request received! We're finding verified {serviceName.toLowerCase()} professionals near {location}.
+              ✅ Your account is ready. Booking details are not saved yet because there is no bookings table connected.
               {urgency === "scheduled" && ` Scheduled for ${formatDate(date)}.`}
             </p>
           )}
@@ -401,17 +404,23 @@ function CustomerPage({ onBack }) {
 
 /* ---------- Page: worker ---------- */
 
-function WorkerPage({ onBack }) {
+function WorkerPage({ onBack, onSubmit }) {
   const [profession, setProfession] = useState("");
   const [otherText, setOtherText] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [area, setArea] = useState("");
   const [availability, setAvailability] = useState("Anytime");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [experience, setExperience] = useState("");
+  const [pricing, setPricing] = useState("");
   const [done, setDone] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   const professionName = profession === "Other" ? otherText.trim() : profession;
-  const ready = professionName && name.trim() && phone.trim() && area.trim();
+  const ready = professionName && name.trim() && phone.trim() && area.trim() && email.trim() && password.length >= 6;
 
   return (
     <div className="page container">
@@ -444,6 +453,9 @@ function WorkerPage({ onBack }) {
             <input type="tel" value={phone} onChange={(e) => { setPhone(e.target.value); setDone(false); }} />
           </label>
 
+          <label>Email address<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+          <label>Password<input type="password" autoComplete="new-password" minLength={6} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+
           <label>
             Area you work in
             <input type="text" value={area} onChange={(e) => { setArea(e.target.value); setDone(false); }} placeholder="e.g. Arera Colony, Bhopal" />
@@ -456,7 +468,18 @@ function WorkerPage({ onBack }) {
             </select>
           </label>
 
-          <button className="btn" disabled={!ready} onClick={() => setDone(true)}>Register as a worker</button>
+          <label>Years of experience<input type="number" min="0" value={experience} onChange={(e) => setExperience(e.target.value)} /></label>
+          <label>Starting price (INR)<input type="number" min="0" value={pricing} onChange={(e) => setPricing(e.target.value)} placeholder="e.g. 500" /></label>
+
+          <button className="btn" disabled={!ready || saving} onClick={async () => {
+            setSaving(true); setError("");
+            try { await onSubmit({ name, phone, email, password, profession: professionName, area, availability, experience, pricing }); setDone(true); }
+            catch (e) { setError(e.message); }
+            finally { setSaving(false); }
+          }}>{saving ? "Creating account…" : "Create worker account"}</button>
+
+          <p className="hint">Worker profiles are submitted for review and start as pending approval.</p>
+          {error && <p className="form-error" role="alert">{error}</p>}
 
           {done && (
             <p className="success">
@@ -469,12 +492,126 @@ function WorkerPage({ onBack }) {
   );
 }
 
+function AuthDialog({ role, mode, setMode, error, onClose, onSubmit }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [profession, setProfession] = useState("");
+  const [area, setArea] = useState("");
+  const [busy, setBusy] = useState(false);
+  return createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal auth-modal" onSubmit={async (event) => {
+        event.preventDefault(); setBusy(true);
+        try { await onSubmit({ email, password, name, phone, profession, area, availability: "Anytime", experience: "", pricing: "" }); }
+        finally { setBusy(false); }
+      }} onClick={(event) => event.stopPropagation()}>
+        <button type="button" className="auth-close" onClick={onClose} aria-label="Close">×</button>
+        <h3>{mode === "login" ? "Welcome back" : "Create your account"}</h3>
+        <p className="hint">{role === "worker" ? "Worker" : "Customer"} account</p>
+        {mode === "signup" && <>
+          <label>Full name<input autoComplete="name" required value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>Phone number<input type="tel" autoComplete="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+          {role === "worker" && <>
+            <label>Trade or skill<input required value={profession} onChange={(e) => setProfession(e.target.value)} placeholder="e.g. Electrician" /></label>
+            <label>Work area<input required value={area} onChange={(e) => setArea(e.target.value)} placeholder="City or neighborhood" /></label>
+          </>}
+        </>}
+        <label>Email<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label>Password<input type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={6} required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Log in" : "Sign up"}</button>
+        <p className="auth-switch">{mode === "login" ? "New here?" : "Already have an account?"}{" "}
+          <button type="button" onClick={() => setMode(mode === "login" ? "signup" : "login")}>{mode === "login" ? "Create an account" : "Log in"}</button>
+        </p>
+      </form>
+    </div>, document.body
+  );
+}
+
 /* ---------- App ---------- */
 
 export default function App() {
   const [view, setView] = useState("home"); // home | role | customer | worker
   const [menuOpen, setMenuOpen] = useState(false);
+  const [session, setSession] = useState(null);
+  const [authMode, setAuthMode] = useState("login");
+  const [authRole, setAuthRole] = useState(null);
+  const [authError, setAuthError] = useState("");
 
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession));
+    return () => listener.subscription.unsubscribe();
+  }, []);
+
+  const ensureProfile = async (user, details, role) => {
+    const { error } = await supabase.from("profiles").upsert({
+      id: user.id, full_name: details.name, phone: details.phone, role,
+    }, { onConflict: "id" });
+    if (error) throw error;
+  };
+
+  const signUp = async ({ role, ...details }) => {
+    const { data, error } = await supabase.auth.signUp({
+      email: details.email,
+      password: details.password,
+      options: { data: {
+        role, full_name: details.name, phone: details.phone,
+        skills: details.profession ? [details.profession] : [],
+        experience: details.experience === "" ? 0 : Number(details.experience),
+        pricing: details.pricing === "" ? null : Number(details.pricing),
+        area: details.area || null, availability: details.availability || null,
+      } },
+    });
+    if (error) throw error;
+    if (!data.user) throw new Error("Account could not be created. Please try again.");
+    if (data.session) {
+      await ensureProfile(data.user, details, role);
+      if (role === "worker") {
+        const { error: workerError } = await supabase.from("worker_profiles").upsert({
+          id: data.user.id,
+          skills: [details.profession],
+          experience: details.experience === "" ? 0 : Number(details.experience),
+          pricing: details.pricing === "" ? null : Number(details.pricing),
+          area: details.area,
+          availability: details.availability,
+        }, { onConflict: "id" });
+        if (workerError) throw workerError;
+      }
+      setSession(data.session);
+      return;
+    }
+    setAuthError("Check your email to confirm your account. To save profile details on confirmation, enable the Supabase profile creation trigger described in the setup notes.");
+  };
+
+  const submitWorker = async (details) => signUp({ ...details, role: "worker" });
+
+  const submitCustomerRequest = async () => {
+    if (!session) { setAuthRole("customer"); setAuthMode("login"); return; }
+    const { error } = await supabase.from("profiles").upsert({ id: session.user.id, role: "customer" }, { onConflict: "id" });
+    if (error) throw error;
+    // The current schema has no requests table, so retain the selected request in this session.
+    setAuthRole(null);
+    setAuthError("");
+  };
+
+  const handleAuth = async ({ email, password, name, phone }) => {
+    setAuthError("");
+    if (authMode === "signup") {
+      await signUp({ role: authRole, email, password, name, phone });
+      return;
+    }
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    const { error: profileError } = await supabase.from("profiles").upsert({
+      id: data.user.id, role: authRole,
+    }, { onConflict: "id", ignoreDuplicates: true });
+    if (profileError) throw profileError;
+    setAuthRole(null);
+  };
+  
   // Always start a new page at the top
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
 
@@ -482,7 +619,6 @@ export default function App() {
     ["services", "Services"],
     ["how", "How it works"],
     ["pricing", "Pricing"],
-    ["roadmap", "Roadmap"],
   ];
 
   // Go to the home page, then scroll to a section
@@ -510,13 +646,22 @@ export default function App() {
             <button className="btn btn-small" onClick={() => { setView("role"); setMenuOpen(false); }}>
               Get Started
             </button>
+            {session ? <button className="btn btn-small btn-outline" onClick={async () => { await supabase.auth.signOut(); setSession(null); }}>Sign out</button> :
+              <button className="btn btn-small btn-outline" onClick={() => { setAuthRole("customer"); setAuthMode("login"); }}>Log in</button>}
           </nav>
         </div>
       </header>
 
-      {view === "role" && <RolePage onPick={setView} />}
-      {view === "customer" && <CustomerPage onBack={() => setView("role")} />}
-      {view === "worker" && <WorkerPage onBack={() => setView("role")} />}
+      {view === "role" && <RolePage onPick={setView} onLogin={(role) => { setAuthRole(role); setAuthMode("login"); }} />}
+      {view === "customer" && <CustomerPage onBack={() => setView("role")} onSubmit={submitCustomerRequest} onRequireAuth={() => {
+        if (!session) { setAuthRole("customer"); setAuthMode("login"); }
+      }} />}
+      {view === "worker" && <WorkerPage onBack={() => setView("role")} onSubmit={submitWorker} />}
+
+      {authRole && <AuthDialog role={authRole} mode={authMode} setMode={(mode) => { setAuthMode(mode); setAuthError(""); }} error={authError} onClose={() => { setAuthRole(null); setAuthError(""); }} onSubmit={async (form) => {
+        try { await handleAuth(form); }
+        catch (error) { setAuthError(error.message || "Could not sign in. Please try again."); }
+      }} />}
 
       {view === "home" && (
         <main id="top">
@@ -532,7 +677,6 @@ export default function App() {
                 </p>
                 <div className="hero-actions">
                   <button className="btn" onClick={() => setView("role")}>Get started</button>
-                  <a href="#how" className="btn btn-outline" onClick={goTo("how")}>See how it works</a>
                 </div>
               </div>
               <BookingCard />
@@ -589,14 +733,6 @@ export default function App() {
             <Pricing />
           </Section>
 
-          {/* Roadmap */}
-          <Section id="roadmap" title="Roadmap & Future Scope">
-            <ol className="timeline">
-              {ROADMAP.map((m, i) => (
-                <li key={m}><span className="dot">{i + 1}</span>{m}</li>
-              ))}
-            </ol>
-          </Section>
         </main>
       )}
 

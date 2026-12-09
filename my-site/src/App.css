@@ -81,11 +81,6 @@
 .pricing-panel { background: #fff; border: 1px solid #e3e1f5; border-radius: var(--radius); padding: 24px; display: grid; gap: 10px; }
 .pill { justify-self: start; background: var(--soft); color: var(--primary); font-weight: 700; padding: 4px 12px; border-radius: 999px; font-size: .85rem; }
 
-/* Roadmap */
-.timeline { display: grid; gap: 16px; max-width: 640px; }
-.timeline li { display: flex; align-items: center; gap: 16px; background: #fff; padding: 16px 20px; border-radius: var(--radius); border: 1px solid #e3e1f5; font-weight: 500; }
-.dot { flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--primary); color: #fff; display: grid; place-items: center; font-weight: 700; }
-
 /* CTA + footer */
 .cta { background: var(--soft); }
 .cta .card { background: #fff; }
@@ -121,6 +116,7 @@
 .role-card p { color: var(--muted); }
 
 .choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin: 24px 0; }
+.choice-grid.job-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 760px; }
 .choice { display: flex; align-items: center; gap: 12px; background: #fff; border: 2px solid #dcdaf2; border-radius: var(--radius); padding: 16px; font-weight: 600; color: var(--ink); cursor: pointer; text-align: left; transition: border-color .2s, background .2s; }
 .choice:hover { border-color: var(--primary); }
 .choice.selected { border-color: var(--primary); background: var(--soft); }
@@ -133,6 +129,14 @@
 .form-card label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; }
 .form-card input, .form-card select, .form-card textarea { padding: 10px 12px; border: 1px solid #d5d3ee; border-radius: 10px; font: inherit; font-weight: 400; resize: none; }
 .btn:disabled { background: #b9b7de; cursor: not-allowed; }
+.form-error { color: #a12d37; font-size: .9rem; }
+.auth-modal { position: relative; width: min(440px, 100%); }
+.auth-modal label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; }
+.auth-modal input { padding: 10px 12px; border: 1px solid #d5d3ee; border-radius: 10px; font: inherit; font-weight: 400; }
+.auth-close { position: absolute; top: 12px; right: 14px; border: 0; background: transparent; color: var(--muted); font-size: 1.5rem; cursor: pointer; }
+.auth-switch, .role-login { color: var(--muted); font-size: .9rem; }
+.auth-switch button, .role-login button { border: 0; background: transparent; color: var(--primary); font: inherit; font-weight: 700; cursor: pointer; }
+.role-login { margin-top: 28px; }
 
 @media (max-width: 700px) {
   .role-grid { grid-template-columns: 1fr; }
