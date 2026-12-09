@@ -84,6 +84,18 @@ function Card({ icon, title, text }) {
   );
 }
 
+function SkeletonCard() {
+  return (
+    <div className="skeleton skeleton-card" aria-hidden="true">
+      <div style={{ padding: 18 }}>
+        <div className="skeleton skeleton-line" style={{ width: "40%" }} />
+        <div className="skeleton skeleton-line" style={{ width: "80%" }} />
+        <div className="skeleton skeleton-line" style={{ width: "60%" }} />
+      </div>
+    </div>
+  );
+}
+
 function ChoiceGrid({ selected, onSelect, options = SERVICE_OPTIONS }) {
   return (
     <div className="choice-grid job-tile-grid">
@@ -225,11 +237,13 @@ function UrgencyField({ urgency, setUrgency, date, setDate, onChange }) {
 
 function BookingCard({ onRequireAuth }) {
   const [service, setService] = useState("Electrical");
+  const [problem, setProblem] = useState("");
+  const [location, setLocation] = useState("");
   const [urgency, setUrgency] = useState("normal");
   const [date, setDate] = useState("");
   const [done, setDone] = useState(false);
   const chosen = URGENCY.find((u) => u.id === urgency);
-  const ready = urgency !== "scheduled" || date;
+  const ready = problem.trim() && location.trim() && (urgency !== "scheduled" || date);
 
   return (
     <div className="booking">
@@ -246,12 +260,12 @@ function BookingCard({ onRequireAuth }) {
 
       <label>
         Describe the problem
-        <textarea rows="2" placeholder="e.g. Ceiling fan stopped working" onChange={() => setDone(false)} />
+        <textarea rows="2" placeholder="e.g. Ceiling fan stopped working" value={problem} onChange={(e) => { setProblem(e.target.value); setDone(false); }} />
       </label>
 
       <label>
         Location
-        <input type="text" placeholder="Enter your area" onChange={() => setDone(false)} />
+        <input type="text" placeholder="Enter your area" value={location} onChange={(e) => { setLocation(e.target.value); setDone(false); }} />
       </label>
 
       <UrgencyField
@@ -264,7 +278,7 @@ function BookingCard({ onRequireAuth }) {
 
       <p className="hint">{chosen.tag} · final price shown before confirmation</p>
 
-      <button className="btn" disabled={!ready} onClick={() => { setDone(false); onRequireAuth(); }}>Compare workers</button>
+      <button className="btn" disabled={!ready} onClick={() => { setDone(false); onRequireAuth({ service, problem: problem.trim(), location: location.trim(), urgency, scheduled_date: date || "" }); }}>Compare workers</button>
       {done && (
         <p className="success">
           ✅ Looking for verified {service.toLowerCase()} pros near you…
@@ -303,24 +317,24 @@ function Pricing() {
 
 /* ---------- Page: choose role ---------- */
 
-function AuthChoicePage({ onLogin, onSignUp, onBack }) {
+function AuthChoicePage({ onLogin, onSignUp, onBack, customerOnly }) {
   return (
     <div className="page container">
       <button className="back" onClick={onBack}>← Back</button>
       <h1 className="page-title">Get started with {BRAND}</h1>
-      <p className="intro">Choose whether you want to log in or create an account.</p>
+      <p className="intro">{customerOnly ? "Log in or sign up as a customer to continue your booking. Your booking details are saved." : "Choose whether you want to log in or create an account."}</p>
 
       <div className="role-grid">
         <button className="role-card" onClick={onLogin}>
           <span className="role-icon">🔐</span>
           <h3>Log in</h3>
-          <p>Continue with your email and password.</p>
+          <p>{customerOnly ? "Continue with your customer email and password." : "Continue with your email and password."}</p>
         </button>
 
         <button className="role-card" onClick={onSignUp}>
           <span className="role-icon">✨</span>
           <h3>Sign up</h3>
-          <p>Create a customer or worker account.</p>
+          <p>{customerOnly ? "Create a customer account." : "Create a customer or worker account."}</p>
         </button>
       </div>
     </div>
@@ -349,15 +363,15 @@ function RolePage({ onPick, onBack }) {
   );
 }
 
-function LoginPage({ onBack, onSubmit, error }) {
+function LoginPage({ onBack, onSubmit, error, customerOnly }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   return (
     <div className="page container">
       <button className="back" onClick={onBack}>← Back</button>
-      <h1 className="page-title">Log in</h1>
-      <p className="intro">Enter your email and password to continue.</p>
+      <h1 className="page-title">Log in{customerOnly ? " as a customer" : ""}</h1>
+      <p className="intro">{customerOnly ? "Log in with your customer account to continue your booking. Your booking details are saved and will be filled in after you log in." : "Enter your email and password to continue."}</p>
       <form className="form-card" onSubmit={async (event) => {
         event.preventDefault(); setBusy(true);
         try { await onSubmit({ email, password }); }
@@ -404,13 +418,13 @@ function CustomerSignupPage({ onBack, onSubmit, notice }) {
 
 /* ---------- Page: customer ---------- */
 
-function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of assistance are you looking for?" }) {
-  const [service, setService] = useState("");
+function CustomerPage({ onBack, onSubmit, onRequireAuth, initialDraft, title = "What kind of assistance are you looking for?" }) {
+  const [service, setService] = useState(initialDraft?.service || "");
   const [otherText, setOtherText] = useState("");
-  const [problem, setProblem] = useState("");
-  const [location, setLocation] = useState("");
-  const [urgency, setUrgency] = useState("normal");
-  const [date, setDate] = useState("");
+  const [problem, setProblem] = useState(initialDraft?.problem || "");
+  const [location, setLocation] = useState(initialDraft?.location || "");
+  const [urgency, setUrgency] = useState(initialDraft?.urgency || "normal");
+  const [date, setDate] = useState(initialDraft?.scheduled_date || "");
   const [done, setDone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -424,6 +438,7 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of a
     <div className="page container">
       {onBack && <button className="back" onClick={onBack}>← Back</button>}
       <h1 className="page-title">{title}</h1>
+      {initialDraft && <p className="success"><span className="check-pop">✓</span> Your booking details from before you logged in are filled in below — just check them and send.</p>}
 
       <ChoiceGrid selected={service} onSelect={(s) => { setService(s); setDone(false); onRequireAuth?.(); }} />
 
@@ -495,7 +510,7 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, title = "What kind of a
 
           {done && (
             <p className="success">
-              ✅ Your request has been sent to approved {serviceName.toLowerCase()} workers in {currentLocation?.city || "your city"}.
+              <span className="check-pop">✓</span> Your request has been sent to approved {serviceName.toLowerCase()} workers in {currentLocation?.city || "your city"}.
               {urgency === "scheduled" && ` Scheduled for ${formatDate(date)}.`}
             </p>
           )}
@@ -591,7 +606,7 @@ function WorkerPage({ onBack, onSubmit, notice }) {
 /* Shows the customer's own requests with every worker reply.
    Phone is only returned by the RPC after that worker is accepted. */
 
-function CustomerRequestsPage({ onBack }) {
+function CustomerRequestsPage({ onBack, user }) {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState(null);
@@ -599,16 +614,27 @@ function CustomerRequestsPage({ onBack }) {
   const [notice, setNotice] = useState("");
   const [live, setLive] = useState(false);
   const [rating, setRating] = useState({});
+  const [hoverRating, setHoverRating] = useState({});
   const [reviewText, setReviewText] = useState({});
+  const [reviewsGiven, setReviewsGiven] = useState({});
+  const [vanishingId, setVanishingId] = useState(null);
+  const [expandedId, setExpandedId] = useState(null); // tap to expand (touch / no hover)
+  const [sortBy, setSortBy] = useState("arrival"); // arrival | price | rating | jobs
 
   const load = useCallback(async (quiet) => {
     if (!quiet) setLoading(true);
     setError("");
-    const { data, error: rpcError } = await supabase.rpc("get_my_requests_with_responses");
+    const [{ data, error: rpcError }, { data: myReviews }] = await Promise.all([
+      supabase.rpc("get_my_requests_with_responses"),
+      user
+        ? supabase.from("service_reviews").select("request_id, rating, comment").eq("customer_id", user.id)
+        : Promise.resolve({ data: [] }),
+    ]);
     if (rpcError) setError(rpcError.message);
     else setRequests(data || []);
+    if (myReviews) setReviewsGiven(Object.fromEntries(myReviews.map((r) => [r.request_id, r])));
     setLoading(false);
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -648,24 +674,33 @@ function CustomerRequestsPage({ onBack }) {
   };
 
   const submitReview = async (request) => {
+    if (reviewsGiven[request.request_id]) return; // one review only
     const r = Number(rating[request.request_id]);
     if (!r || r < 1 || r > 5) { setError("Pick a rating from 1 to 5 stars."); return; }
     setSavingId(request.request_id); setError(""); setNotice("");
-    const { data: { user } } = await supabase.auth.getUser();
+    const { data: { user: currentUser } } = await supabase.auth.getUser();
+    const comment = reviewText[request.request_id] || null;
     const { error: insertError } = await supabase.from("service_reviews").insert({
       request_id: request.request_id,
-      customer_id: user.id,
+      customer_id: currentUser.id,
       worker_id: request.accepted_by,
       rating: r,
-      comment: reviewText[request.request_id] || null,
+      comment,
     });
-    if (insertError) setError(insertError.message);
-    else { setNotice("Thanks — your review was saved."); await load(); }
+    if (insertError) { setError(insertError.message); setSavingId(null); return; }
+    // Animate the form away, then show the submitted review in its place.
+    setVanishingId(request.request_id);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    setReviewsGiven((c) => ({ ...c, [request.request_id]: { rating: r, comment } }));
+    setVanishingId(null);
+    setRating((c) => ({ ...c, [request.request_id]: 0 }));
+    setReviewText((c) => ({ ...c, [request.request_id]: "" }));
+    setNotice("Thanks — your review was saved.");
     setSavingId(null);
   };
 
   return (
-    <div className="page container">
+    <div className="page container animate-in">
       {onBack && <button className="back" onClick={onBack}>← Back</button>}
       <div className="dashboard-heading">
         <div>
@@ -673,61 +708,175 @@ function CustomerRequestsPage({ onBack }) {
           <p className="intro">Worker replies, prices and — once you accept someone — their phone number.</p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          <span className="hint">{live ? "● Live" : "○ Not live"}</span>
+          <span className="hint">{live ? <><span className="live-dot" />Live</> : "○ Not live"}</span>
           <button className="btn btn-outline btn-small" onClick={() => void load()} disabled={loading}>Refresh</button>
         </div>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="success" role="status">{notice}</p>}
-      {loading && <p className="hint">Loading your requests…</p>}
+      {loading && (<><SkeletonCard /><SkeletonCard /><SkeletonCard /></>)}
       {!loading && requests.length === 0 && (
-        <div className="empty-state"><h2>No requests yet</h2><p>Send a request from the home page and worker replies will appear here.</p></div>
+        <div className="empty-state animate-in"><h2>No requests yet</h2><p>Send a request from the home page and worker replies will appear here.</p></div>
       )}
-      {requests.map((request) => {
-        const accepted = (request.responses || []).find((r) => r.worker_id === request.accepted_by);
-        return (
-          <div key={request.request_id} className="form-card" style={{ marginBottom: 20 }}>
-            <h3>{request.service} · {request.status}</h3>
-            <p>{request.description}</p>
-            <p className="hint">{request.area}, {request.city}{request.scheduled_date ? ` · ${formatDate(request.scheduled_date)}` : ""} · {request.urgency}</p>
-            {accepted && (
-              <p className="success">Accepted by {accepted.worker_name || "your worker"}{accepted.worker_phone ? ` · 📞 ${accepted.worker_phone}` : ""}. Contact them to confirm a time.</p>
-            )}
-            <h4 style={{ marginTop: 16 }}>Worker replies ({(request.responses || []).length})</h4>
-            {(request.responses || []).length === 0 && <p className="hint">No replies yet — approved workers in your city will see this request live.</p>}
-            {(request.responses || []).map((r) => (
-              <div key={r.worker_id} style={{ borderTop: "1px solid var(--border)", paddingTop: 10, marginTop: 10 }}>
-                <strong>{r.worker_name || "Worker"}</strong>
-                <span className="table-subtext">{r.experience ? `${r.experience} yrs experience` : ""}{r.starting_price ? ` · from ₹${r.starting_price}` : ""}</span>
-                <p>{r.status === "counteroffer" ? `Offer: ₹${r.offer_price}` : r.status === "accepted" ? "Accepted" : "Rejected"}{r.message ? ` — ${r.message}` : ""}</p>
-                {request.status === "open" && r.status === "counteroffer" && (
-                  <button className="btn btn-small" disabled={savingId === request.request_id} onClick={() => act(request.request_id, "accept_counteroffer", { p_request_id: request.request_id, p_worker_id: r.worker_id })}>Accept ₹{r.offer_price}</button>
+      {requests.length > 0 && <p className="hint">Hover over a card — or tap it — to expand it and see replies, actions and reviews.</p>}
+      {(() => {
+        const active = requests.filter((r) => r.status === "open" || r.status === "accepted");
+        const done = requests.filter((r) => r.status === "completed" || r.status === "cancelled");
+        const renderCard = (request, i) => {
+          const accepted = (request.responses || []).find((r) => r.worker_id === request.accepted_by);
+          const ratedReplies = (request.responses || []).filter((r) => r.avg_rating);
+          const bestRating = ratedReplies.length > 1
+            ? Math.max(...ratedReplies.map((r) => Number(r.avg_rating)))
+            : null;
+          const isDone = request.status === "completed" || request.status === "cancelled";
+          // Request tracker: Sent -> Replies -> Accepted -> Work done -> Reviewed.
+          const trackerSteps = [
+            { label: "Sent", done: true },
+            { label: "Replies", done: (request.responses || []).length > 0 },
+            { label: "Accepted", done: request.status === "accepted" || request.status === "completed" || !!request.accepted_by },
+            { label: "Work done", done: request.status === "completed" },
+            { label: "Reviewed", done: !!reviewsGiven[request.request_id] },
+          ];
+          // Sort worker replies — arrival order by default.
+          const sortedResponses = [...(request.responses || [])].sort((a, b) => {
+            if (sortBy === "price") return (a.offer_price ?? Infinity) - (b.offer_price ?? Infinity);
+            if (sortBy === "rating") return (Number(b.avg_rating) || 0) - (Number(a.avg_rating) || 0);
+            if (sortBy === "jobs") return (Number(b.works_done) || 0) - (Number(a.works_done) || 0);
+            return 0;
+          });
+          const initials = (name) => (name || "Worker").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+          return (
+            <article
+              key={request.request_id}
+              className={`request-card animate-in ${isDone ? "request-card--completed" : ""} ${expandedId === request.request_id ? "expanded" : ""}`}
+              style={{ animationDelay: `${Math.min(i, 4) * 60}ms` }}
+              onClick={() => setExpandedId(expandedId === request.request_id ? null : request.request_id)}
+            >
+              <div className="request-card-head">
+                <h3>{request.service}</h3>
+                <span className={`status-pill ${request.status}`}>{request.status}</span>
+              </div>
+              <p className="request-card-summary">{request.description}</p>
+              <p className="hint request-card-meta">{request.area}, {request.city}{request.scheduled_date ? ` · ${formatDate(request.scheduled_date)}` : ""} · {request.urgency}</p>
+              <p className="hint" style={{ margin: "6px 0 0" }}>
+                {(request.responses || []).length} repl{(request.responses || []).length === 1 ? "y" : "ies"}
+                {accepted ? ` · ${accepted.worker_name || "Worker"}` : ""}
+                {request.status === "completed" && reviewsGiven[request.request_id] ? ` · ★ ${reviewsGiven[request.request_id].rating}` : ""}
+              </p>
+              <p className="expand-hint">{expandedId === request.request_id ? "Tap to collapse ↑" : "Hover / tap to expand ↓"}</p>
+              <div className="request-card-details" onClick={(e) => e.stopPropagation()}>
+                {accepted && request.status === "accepted" && (
+                  <p className="success">Accepted by {accepted.worker_name || "your worker"}{accepted.worker_phone ? ` · 📞 ${accepted.worker_phone}` : ""}. Contact them to confirm a time.</p>
+                )}
+                {request.status === "completed" && (
+                  <p className="success"><span className="check-pop">✓</span> Work completed — thanks!</p>
+                )}
+                {request.status !== "cancelled" && (
+                  <div className="tracker" aria-label="Request progress">
+                    {trackerSteps.map((step, idx) => (
+                      <div key={step.label} className={`tracker-step ${step.done ? "done" : ""}`}>
+                        <span className="tracker-dot">{step.done ? "✓" : idx + 1}</span>
+                        <span className="tracker-label">{step.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div className="replies-head">
+                  <h4 style={{ margin: 0 }}>Worker replies ({(request.responses || []).length})</h4>
+                  {(request.responses || []).length > 1 && (
+                    <label className="reply-sort">Sort
+                      <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} aria-label="Sort worker replies">
+                        <option value="arrival">Arrival order</option>
+                        <option value="price">Price: low to high</option>
+                        <option value="rating">Rating: high to low</option>
+                        <option value="jobs">Most jobs done</option>
+                      </select>
+                    </label>
+                  )}
+                </div>
+                {(request.responses || []).length === 0 && <p className="hint">No replies yet — workers in your city will see this request live.</p>}
+                {sortedResponses.map((r) => (
+                  <div key={r.worker_id} className={`reply-card animate-in ${r.status === "accepted" ? "reply-card--accepted" : ""}`}>
+                    <div className="reply-head">
+                      <span className="reply-avatar" aria-hidden="true">{initials(r.worker_name)}</span>
+                      <div>
+                        <strong>{r.worker_name || "Worker"}</strong>
+                        {bestRating !== null && Number(r.avg_rating) === bestRating && <span className="reply-best">★ Best rated</span>}
+                        <span className="table-subtext">{r.experience ? `${r.experience} yrs experience` : ""}{r.starting_price ? ` · from ₹${r.starting_price}` : ""}</span>
+                      </div>
+                      {r.status === "counteroffer" && r.offer_price != null && (
+                        <span className="reply-price">₹{r.offer_price}</span>
+                      )}
+                      {r.status === "accepted" && <span className="reply-price">Accepted</span>}
+                    </div>
+                    <p className="hint" style={{ margin: "8px 0 0" }}>
+                      {r.avg_rating
+                        ? `★ ${r.avg_rating} · ${r.review_count} review${Number(r.review_count) === 1 ? "" : "s"} · ${Number(r.works_done || 0)} job${Number(r.works_done || 0) === 1 ? "" : "s"} done`
+                        : Number(r.works_done || 0) > 0
+                          ? `No reviews yet · ${r.works_done} job${Number(r.works_done || 1) === 1 ? "" : "s"} done`
+                          : "No reviews yet · New worker"}
+                    </p>
+                    {r.message && <p style={{ margin: "8px 0 0" }}>{r.message}</p>}
+                    {r.status === "rejected" && <p className="hint" style={{ margin: "8px 0 0" }}>Offer withdrawn.</p>}
+                    {request.status === "open" && r.status === "counteroffer" && (
+                      <button className="btn btn-small" style={{ marginTop: 10 }} disabled={savingId === request.request_id} onClick={() => act(request.request_id, "accept_counteroffer", { p_request_id: request.request_id, p_worker_id: r.worker_id })}>Accept ₹{r.offer_price}</button>
+                    )}
+                  </div>
+                ))}
+                <div className="request-actions" style={{ marginTop: 16 }}>
+                  {request.status === "accepted" && (
+                    <button className="btn btn-small" disabled={savingId === request.request_id} onClick={() => act(request.request_id, "complete_service_request", { p_request_id: request.request_id })}>Mark complete</button>
+                  )}
+                  {(request.status === "open" || request.status === "accepted") && (
+                    <button className="btn btn-small btn-danger" disabled={savingId === request.request_id} onClick={() => { if (window.confirm("Cancel this request?")) void act(request.request_id, "cancel_service_request", { p_request_id: request.request_id }); }}>Cancel request</button>
+                  )}
+                </div>
+                {request.status === "completed" && accepted && reviewsGiven[request.request_id] && (
+                  <div className="review-submitted" style={{ marginTop: 16 }}>
+                    <p className="success"><span className="check-pop">✓</span> Review submitted — thanks!</p>
+                    <p style={{ marginTop: 8 }}>
+                      {"★".repeat(reviewsGiven[request.request_id].rating)}{"☆".repeat(5 - reviewsGiven[request.request_id].rating)}
+                      <span className="table-subtext">Your review for {accepted.worker_name || "your worker"}</span>
+                    </p>
+                    {reviewsGiven[request.request_id].comment && <p>{reviewsGiven[request.request_id].comment}</p>}
+                  </div>
+                )}
+                {request.status === "completed" && accepted && !reviewsGiven[request.request_id] && (
+                  <div style={{ marginTop: 16 }} className={vanishingId === request.request_id ? "fade-out" : ""}>
+                    <h4>Rate {accepted.worker_name || "your worker"}</h4>
+                    <div style={{ display: "flex", gap: 6 }} onMouseLeave={() => setHoverRating((c) => ({ ...c, [request.request_id]: 0 }))}>
+                      {[1, 2, 3, 4, 5].map((n) => {
+                        const shown = hoverRating[request.request_id] || rating[request.request_id] || 0;
+                        return (
+                          <button key={n} type="button" className={`btn btn-small star-btn ${rating[request.request_id] === n ? "selected" : ""} ${n <= shown ? "" : "btn-outline"}`} onMouseEnter={() => setHoverRating((c) => ({ ...c, [request.request_id]: n }))} onClick={() => setRating((c) => ({ ...c, [request.request_id]: n }))}>{n}★</button>
+                        );
+                      })}
+                    </div>
+                    <textarea rows="2" placeholder="How was the work? (optional)" value={reviewText[request.request_id] || ""} onChange={(e) => setReviewText((c) => ({ ...c, [request.request_id]: e.target.value }))} style={{ width: "100%", marginTop: 8 }} />
+                    <button className="btn btn-small" style={{ marginTop: 8 }} disabled={savingId === request.request_id} onClick={() => submitReview(request)}>Submit review</button>
+                  </div>
                 )}
               </div>
-            ))}
-            <div className="request-actions" style={{ marginTop: 16 }}>
-              {request.status === "accepted" && (
-                <button className="btn btn-small" disabled={savingId === request.request_id} onClick={() => act(request.request_id, "complete_service_request", { p_request_id: request.request_id })}>Mark complete</button>
-              )}
-              {(request.status === "open" || request.status === "accepted") && (
-                <button className="btn btn-small btn-danger" disabled={savingId === request.request_id} onClick={() => { if (window.confirm("Cancel this request?")) void act(request.request_id, "cancel_service_request", { p_request_id: request.request_id }); }}>Cancel request</button>
-              )}
-            </div>
-            {request.status === "completed" && accepted && (
-              <div style={{ marginTop: 16 }}>
-                <h4>Rate {accepted.worker_name || "your worker"}</h4>
-                <div style={{ display: "flex", gap: 6 }}>
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <button key={n} type="button" className={`btn btn-small ${rating[request.request_id] === n ? "" : "btn-outline"}`} onClick={() => setRating((c) => ({ ...c, [request.request_id]: n }))}>{n}★</button>
-                  ))}
-                </div>
-                <textarea rows="2" placeholder="How was the work? (optional)" value={reviewText[request.request_id] || ""} onChange={(e) => setReviewText((c) => ({ ...c, [request.request_id]: e.target.value }))} style={{ width: "100%", marginTop: 8 }} />
-                <button className="btn btn-small" style={{ marginTop: 8 }} disabled={savingId === request.request_id} onClick={() => submitReview(request)}>Submit review</button>
-              </div>
+            </article>
+          );
+        };
+        return (
+          <>
+            {active.length > 0 && (
+              <>
+                <h2 style={{ marginTop: 8 }}>Active requests</h2>
+                <div className="requests-grid">{active.map(renderCard)}</div>
+              </>
             )}
-          </div>
+            {done.length > 0 && (
+              <>
+                <h2 style={{ marginTop: 28 }}>Completed &amp; cancelled</h2>
+                <div className="requests-grid">{done.map(renderCard)}</div>
+              </>
+            )}
+          </>
         );
-      })}
+      })()}
     </div>
   );
 }
@@ -815,7 +964,7 @@ function WorkerDashboard({ user }) {
   };
 
   return (
-    <div className="page container">
+    <div className="page container animate-in">
       <div className="dashboard-heading">
         <div>
           <h1 className="page-title">Service requests near you</h1>
@@ -831,7 +980,7 @@ function WorkerDashboard({ user }) {
       {!loading && requests.length === 0 && (
         <div className="empty-state"><h2>No matching requests in your city yet</h2><p>New requests for your listed services in {workerProfile.area} will appear here live.</p></div>
       )}
-      {loading && <p className="hint">Loading nearby requests…</p>}
+      {loading && (<><SkeletonCard /><SkeletonCard /></>)}
       <div className="request-table-wrap">
         {requests.length > 0 && <table className="request-table">
           <thead><tr><th>Service</th><th>Customer request</th><th>Area / time</th><th>Response</th><th>Actions</th></tr></thead>
@@ -871,7 +1020,7 @@ function WorkerDashboard({ user }) {
 
 /* ---------- Page: profile ---------- */
 
-function ProfilePage({ user, onBack }) {
+function ProfilePage({ user, onBack, onSignOut }) {
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -926,21 +1075,43 @@ function ProfilePage({ user, onBack }) {
     setSaving(false);
   };
 
-  if (loading) return <div className="page container"><p className="hint">Loading your profile…</p></div>;
+  if (loading) return <div className="page container"><SkeletonCard /><SkeletonCard /></div>;
   if (!stats) return <div className="page container"><p className="form-error" role="alert">{error || "Could not load your profile."}</p></div>;
 
   const isWorker = stats.role === "worker";
+  // Save is only clickable after a real change. Compare against the
+  // loaded values, using the same normalisation as load() for skill.
+  const originalSkill = stats.skills && WORKER_OPTIONS.some((o) => o.name === stats.skills[0])
+    ? stats.skills[0]
+    : WORKER_OPTIONS[0].name;
+  const isDirty =
+    name !== (stats.full_name || "") ||
+    phone !== (stats.phone || "") ||
+    (isWorker && (
+      skill !== originalSkill ||
+      area !== (stats.area || "") ||
+      availability !== (stats.availability || "Anytime") ||
+      String(experience ?? "") !== String(stats.experience ?? "") ||
+      String(pricing ?? "") !== String(stats.pricing ?? "")
+    ));
   return (
-    <div className="page container">
+    <div className="page container animate-in">
       {onBack && <button className="back" onClick={onBack}>← Back</button>}
       <h1 className="page-title">My profile</h1>
       <p className="intro">{user.email} · {isWorker ? "Worker" : "Customer"}{isWorker && stats.approval_status ? ` · ${stats.approval_status}` : ""}</p>
 
-      <div className="grid grid-3" style={{ marginBottom: 20 }}>
-        <div className="card"><h3>{isWorker ? stats.works_done : stats.requests_completed}</h3><p>{isWorker ? "Works done" : "Jobs completed"}</p></div>
-        <div className="card"><h3>{isWorker ? stats.works_accepted : stats.requests_sent}</h3><p>{isWorker ? "Jobs accepted" : "Requests sent"}</p></div>
-        <div className="card"><h3>{stats.avg_rating ? `${stats.avg_rating}★` : "—"}</h3><p>{isWorker ? `Rating · ${stats.review_count} review${stats.review_count === 1 ? "" : "s"}` : "Your rating as a worker"}</p></div>
-      </div>
+      {isWorker ? (
+        <div className="grid grid-3" style={{ marginBottom: 20 }}>
+          <div className="card"><h3>{stats.works_done}</h3><p>Works done</p></div>
+          <div className="card"><h3>{stats.works_accepted}</h3><p>Jobs accepted</p></div>
+          <div className="card"><h3>{stats.avg_rating ? `${stats.avg_rating}★` : "—"}</h3><p>Rating · {stats.review_count} review{stats.review_count === 1 ? "" : "s"}</p></div>
+        </div>
+      ) : (
+        <div className="grid grid-2" style={{ marginBottom: 20 }}>
+          <div className="card"><h3>{stats.requests_sent}</h3><p>Requests sent</p></div>
+          <div className="card"><h3>{stats.requests_completed}</h3><p>Jobs completed</p></div>
+        </div>
+      )}
 
       <form className="form-card" onSubmit={save}>
         <h3>Edit profile</h3>
@@ -962,7 +1133,8 @@ function ProfilePage({ user, onBack }) {
         )}
         {error && <p className="form-error" role="alert">{error}</p>}
         {notice && <p className="success" role="status">{notice}</p>}
-        <button className="btn" disabled={saving}>{saving ? "Saving…" : "Save profile"}</button>
+        <button className="btn" disabled={!isDirty || saving}>{saving ? "Saving…" : "Save profile"}</button>
+        {!isDirty && !saving && <p className="hint">No changes yet — edit something above to save.</p>}
       </form>
 
       {isWorker && (
@@ -978,6 +1150,11 @@ function ProfilePage({ user, onBack }) {
           ))}
         </div>
       )}
+
+      <div style={{ marginTop: 32, paddingTop: 20, borderTop: "1px solid var(--border)" }}>
+        <button className="btn btn-danger" type="button" onClick={onSignOut}>Sign out</button>
+        <p className="hint" style={{ marginTop: 8 }}>You will need to log in again to use {BRAND}.</p>
+      </div>
     </div>
   );
 }
@@ -992,6 +1169,26 @@ export default function App() {
   const [profile, setProfile] = useState(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState("");
+  // Booking draft: filled in on the home page before logging in, then
+  // restored in the customer request form after customer login/signup.
+  // Saved to localStorage too, so a refresh during auth does not lose it.
+  const [bookingDraft, setBookingDraft] = useState(() => {
+    try { return JSON.parse(window.localStorage.getItem("local-services-booking-draft") || "null"); } catch { return null; }
+  });
+  const [bookingAuth, setBookingAuth] = useState(false);
+
+  const startBookingAuth = (draft) => {
+    setBookingDraft(draft);
+    window.localStorage.setItem("local-services-booking-draft", JSON.stringify(draft));
+    setBookingAuth(true);
+    setAuthError("");
+    setView("authChoice");
+  };
+  const clearBookingDraft = () => {
+    setBookingDraft(null);
+    setBookingAuth(false);
+    window.localStorage.removeItem("local-services-booking-draft");
+  };
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
@@ -1043,6 +1240,7 @@ export default function App() {
     if (data.session) {
       await ensureProfile(data.user, details, role);
       setSession(data.session);
+      setBookingAuth(false);
       setView("home");
       return;
     }
@@ -1065,6 +1263,7 @@ export default function App() {
     });
     if (error) throw error;
     setAuthError("");
+    clearBookingDraft();
     setView("myRequests");
   };
 
@@ -1075,7 +1274,14 @@ export default function App() {
     const { data: savedProfile, error: profileError } = await supabase.from("profiles")
       .select("role").eq("id", data.user.id).maybeSingle();
     if (profileError) throw profileError;
-    if (!savedProfile?.role && !data.user.user_metadata?.role) throw new Error("Your account has no customer or worker role. Contact support.");
+    const role = savedProfile?.role || data.user.user_metadata?.role;
+    if (!role) throw new Error("Your account has no customer or worker role. Contact support.");
+    if (bookingAuth && role !== "customer") {
+      await supabase.auth.signOut();
+      setSession(null);
+      throw new Error("This booking needs a customer account. Please log in with a customer account, or sign up as a customer.");
+    }
+    setBookingAuth(false);
     setView("home");
   };
   
@@ -1114,8 +1320,6 @@ export default function App() {
                 👤 Profile
               </button>
             )}
-            {session ? <button className="btn btn-small btn-outline" onClick={async () => { await supabase.auth.signOut(); setSession(null); setView("home"); }}>Sign out</button> :
-              null}
           </nav>
         </div>
       </header>
@@ -1124,20 +1328,22 @@ export default function App() {
       {session && !profileLoading && profile?.role === "worker" && view !== "profile" && <WorkerDashboard user={session.user} />}
       {session && !profileLoading && !profile?.role && <div className="page container"><h1 className="page-title">Account role not found</h1><p className="intro">Your profile needs a customer or worker role before you can continue.</p></div>}
       {session && !profileLoading && profile?.role === "customer" && view === "myRequests" && (
-        <CustomerRequestsPage onBack={() => setView("home")} />
+        <CustomerRequestsPage user={session.user} onBack={() => setView("home")} />
       )}
       {session && !profileLoading && view === "profile" && (
-        <ProfilePage user={session.user} onBack={() => setView("home")} />
+        <ProfilePage user={session.user} onBack={() => setView("home")} onSignOut={async () => { await supabase.auth.signOut(); setSession(null); setView("home"); }} />
       )}
 
       {!session && view === "authChoice" && <AuthChoicePage
-        onBack={() => setView("home")}
+        customerOnly={bookingAuth}
+        onBack={() => { setView("home"); setBookingAuth(false); }}
         onLogin={() => { setAuthError(""); setView("login"); }}
-        onSignUp={() => { setAuthError(""); setView("role"); }}
+        onSignUp={() => { setAuthError(""); setView(bookingAuth ? "customerSignup" : "role"); }}
       />}
       {!session && view === "login" && <LoginPage
         onBack={() => setView("authChoice")}
         error={authError}
+        customerOnly={bookingAuth}
         onSubmit={async (form) => {
           try { await handleLogin(form); }
           catch (error) { setAuthError(error.message || "Could not log in. Please try again."); }
@@ -1145,7 +1351,7 @@ export default function App() {
       />}
       {!session && view === "role" && <RolePage onBack={() => setView("authChoice")} onPick={setView} />}
       {!session && view === "customerSignup" && <CustomerSignupPage
-        onBack={() => setView("role")}
+        onBack={() => setView(bookingAuth ? "authChoice" : "role")}
         notice={authError}
         onSubmit={submitCustomerSignup}
       />}
@@ -1167,12 +1373,13 @@ export default function App() {
                   <button className="btn" onClick={() => setView("authChoice")}>Get started</button>
                 </div>}
               </div>
-              {!session && <BookingCard onRequireAuth={() => setView("authChoice")} />}
+              {!session && <BookingCard onRequireAuth={startBookingAuth} />}
             </div>
           </section>
 
           {session && profile?.role === "customer" && <CustomerPage
             title="Book a professional"
+            initialDraft={bookingDraft}
             onSubmit={submitCustomerRequest}
           />}
 

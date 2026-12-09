@@ -10,6 +10,16 @@
   --nav-bg: rgba(255,255,255,.95);
   --border: #e3e1f5;
   --radius: 14px;
+  --success: #1f7a4d;
+  --danger: #a12d37;
+  --pill-open-bg: #fdf0d5;
+  --pill-open-text: #7a4d00;
+  --pill-accepted-bg: #e4e3f5;
+  --pill-accepted-text: #3a3590;
+  --pill-completed-bg: #dcf5e3;
+  --pill-completed-text: #166534;
+  --pill-cancelled-bg: #ececf1;
+  --pill-cancelled-text: #5b5f7a;
 }
 
 :root[data-theme="dark"] {
@@ -24,6 +34,16 @@
   --surface: #1d1d2a;
   --nav-bg: rgba(24,24,36,.96);
   --border: #39384d;
+  --success: #7ee2a8;
+  --danger: #ff9aa2;
+  --pill-open-bg: #4a3800;
+  --pill-open-text: #ffd98a;
+  --pill-accepted-bg: #2b2a5e;
+  --pill-accepted-text: #c7c9ff;
+  --pill-completed-bg: #123f2a;
+  --pill-completed-text: #7ee2a8;
+  --pill-cancelled-bg: #2a2a35;
+  --pill-cancelled-text: #b6b5cc;
 }
 
 .container { width: min(1100px, 92%); margin: 0 auto; }
@@ -58,7 +78,7 @@
 .booking input, .booking select, .booking textarea { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font: inherit; font-weight: 400; resize: none; background: var(--surface); color: var(--ink); }
 .booking input:focus, .booking select:focus, .booking textarea:focus { outline: 2px solid var(--primary); border-color: transparent; }
 .hint { font-size: .85rem; color: var(--muted); }
-.success { color: #1f7a4d; font-weight: 600; font-size: .95rem; }
+.success { color: var(--success); font-weight: 600; font-size: .95rem; }
 
 /* Sections */
 .section { padding: 72px 0; }
@@ -148,7 +168,7 @@
 .form-card label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; }
 .form-card input, .form-card select, .form-card textarea { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font: inherit; font-weight: 400; resize: none; background: var(--surface); color: var(--ink); }
 .btn:disabled { background: #b9b7de; cursor: not-allowed; }
-.form-error { color: #a12d37; font-size: .9rem; }
+.form-error { color: var(--danger); font-size: .9rem; }
 .auth-modal { position: relative; width: min(440px, 100%); }
 .auth-modal label { display: grid; gap: 6px; font-size: .9rem; font-weight: 600; }
 .auth-modal input { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font: inherit; font-weight: 400; background: var(--surface); color: var(--ink); }
@@ -200,3 +220,112 @@
 .cal-day.today { outline: 2px solid var(--soft); }
 .cal-day.selected { background: var(--primary); color: #fff; }
 .cal-note { font-size: .85rem; color: var(--muted); }
+
+/* ---------- Animations & micro-interactions ---------- */
+/* All animations respect prefers-reduced-motion at the bottom. */
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes toastIn { from { opacity: 0; transform: translateY(-8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes popIn { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.08); } 100% { transform: scale(1); opacity: 1; } }
+@keyframes shimmer { from { background-position: -200px 0; } to { background-position: 200px 0; } }
+@keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes modalIn { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes fadeOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.96) translateY(6px); } }
+@keyframes reviewIn { 0% { opacity: 0; transform: scale(.92) translateY(8px); } 60% { transform: scale(1.03); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
+
+/* Page / card entrance — add class="animate-in" to a page or card. */
+.animate-in { animation: fadeUp .35s ease both; }
+.animate-in-delay-1 { animation-delay: .05s; }
+.animate-in-delay-2 { animation-delay: .1s; }
+.animate-in-delay-3 { animation-delay: .15s; }
+
+/* Buttons: press, lift, and a subtle hover. */
+.btn { transition: background .2s, transform .12s ease, box-shadow .2s; }
+.btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(75,69,178,.25); }
+.btn:active:not(:disabled) { transform: translateY(0) scale(.97); box-shadow: none; }
+.choice, .role-card, .card { transition: transform .2s ease, border-color .2s, box-shadow .2s, background .2s; }
+.choice:hover, .role-card:hover { transform: translateY(-2px); }
+.choice:active, .role-card:active { transform: scale(.98); }
+.choice.selected { animation: popIn .25s ease both; }
+.card:hover { transform: translateY(-2px); }
+
+/* Success / notice messages slide in like a toast. */
+.success, .form-error { animation: toastIn .3s ease both; }
+.success { display: inline-flex; align-items: center; gap: 8px; }
+.check-pop { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #1f7a4d; color: #fff; font-size: .9rem; animation: popIn .35s ease both; flex-shrink: 0; }
+
+/* Live indicator pulses. */
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #16a34a; margin-right: 6px; animation: livePulse 1.6s ease-in-out infinite; }
+
+/* Star rating: fill on hover, pop on select. */
+.star-btn { transition: transform .15s ease; }
+.star-btn:hover { transform: scale(1.25); }
+.star-btn.selected { animation: popIn .25s ease both; }
+
+/* Skeleton loading cards — use while a list is loading. */
+.skeleton { border-radius: var(--radius); background: linear-gradient(90deg, var(--bg-alt) 25%, var(--soft) 50%, var(--bg-alt) 75%); background-size: 400px 100%; animation: shimmer 1.2s ease-in-out infinite; }
+.skeleton-card { height: 110px; margin-bottom: 16px; }
+.skeleton-line { height: 14px; margin-bottom: 10px; }
+
+/* Calendar modal entrance. */
+.modal-backdrop { animation: fadeIn .2s ease both; }
+.modal { animation: modalIn .25s ease both; }
+
+/* Review form vanishes, submitted review pops in. */
+.fade-out { animation: fadeOut .35s ease both; }
+.review-submitted { animation: reviewIn .45s ease both; background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+
+/* My Requests — compact rectangle cards in a grid, expanding on hover/tap.
+   Colours come from the site theme only ( --surface / --ink / --muted /
+   --primary / --soft ), so cards read the same in light and dark mode.
+   The old hard-coded pale-green / pastel pill colours are gone — they
+   were light backgrounds that clashed with the dark theme's light text. */
+.requests-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; align-items: start; }
+.request-card { background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; cursor: pointer; overflow: hidden; box-shadow: 0 12px 34px rgba(75, 69, 178, .08); transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease; }
+.request-card:hover, .request-card.expanded { transform: translateY(-4px) scale(1.01); box-shadow: 0 12px 28px rgba(75, 69, 178, .18); border-color: var(--primary); }
+.request-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.request-card-head h3 { margin: 0; font-size: 1.05rem; color: var(--ink); }
+.request-card-summary { margin: 8px 0 0; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.request-card-meta { margin-top: 8px; }
+.request-card-details { max-height: 0; opacity: 0; overflow: hidden; transition: max-height .45s ease, opacity .3s ease; }
+.request-card:hover .request-card-details, .request-card.expanded .request-card-details { max-height: 1400px; opacity: 1; }
+.request-card .expand-hint { margin-top: 10px; font-size: .8rem; color: var(--muted); }
+.request-card:hover .expand-hint, .request-card.expanded .expand-hint { display: none; }
+.status-pill { flex-shrink: 0; font-size: .75rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--soft); color: var(--primary-dark); border: 1px solid var(--border); text-transform: capitalize; }
+.status-pill.open { background: var(--pill-open-bg); color: var(--pill-open-text); }
+.status-pill.accepted { background: var(--pill-accepted-bg); color: var(--pill-accepted-text); }
+.status-pill.completed { background: var(--pill-completed-bg); color: var(--pill-completed-text); }
+.status-pill.cancelled { background: var(--pill-cancelled-bg); color: var(--pill-cancelled-text); }
+/* Completed cards are a little larger — wider on desktop, taller — and
+   get the site's primary indigo edge instead of a hard-coded green. */
+.request-card--completed { background: var(--bg-alt); border-left: 4px solid var(--primary); min-height: 190px; padding: 20px; }
+@media (min-width: 900px) { .request-card--completed { grid-column: span 2; } }
+
+/* My Requests — tracker + worker reply cards.
+   Theme variables only, so this reads in light and dark mode. */
+.tracker { display: flex; gap: 0; margin: 16px 0 4px; }
+.tracker-step { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; position: relative; }
+.tracker-step::before { content: ""; position: absolute; top: 13px; left: -50%; width: 100%; height: 2px; background: var(--border); z-index: 0; }
+.tracker-step:first-child::before { display: none; }
+.tracker-step.done::before { background: var(--primary); }
+.tracker-dot { position: relative; z-index: 1; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; font-weight: 700; background: var(--surface); color: var(--muted); border: 2px solid var(--border); }
+.tracker-step.done .tracker-dot { background: var(--soft); color: var(--primary); border-color: var(--primary); }
+.tracker-label { font-size: .72rem; font-weight: 600; color: var(--muted); }
+.tracker-step.done .tracker-label { color: var(--ink); }
+.replies-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.reply-sort { display: flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.reply-sort select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; font-size: .85rem; }
+.reply-card { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin-top: 12px; transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
+.reply-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(75, 69, 178, .14); border-color: var(--primary); }
+.reply-card--accepted { border-left: 4px solid var(--primary); }
+.reply-head { display: flex; align-items: flex-start; gap: 10px; }
+.reply-avatar { flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--soft); color: var(--primary); border: 1px solid var(--border); }
+.reply-best { display: inline-block; margin-left: 6px; font-size: .75rem; font-weight: 700; color: var(--primary); background: var(--soft); border: 1px solid var(--border); border-radius: 999px; padding: 2px 8px; }
+.reply-price { margin-left: auto; font-size: 1.15rem; font-weight: 800; color: var(--ink); white-space: nowrap; }
+@media (max-width: 520px) { .tracker-label { font-size: .62rem; } }
+@media (prefers-reduced-motion: reduce) { .request-card, .request-card-details { transition: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
