@@ -6,7 +6,7 @@ import "./App.css";
 
 const MapView = lazy(() => import("./components/MapView"));
 
-const BRAND = "Local Services"; // change to your app's name
+const BRAND = "Homigo";
 
 /* ---------- Content ---------- */
 
@@ -109,6 +109,23 @@ const formatDate = (iso) => {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 };
+
+/* Real distance (Haversine, km) — client-side mirror of public.distance_km().
+   Used to sort the worker's requests nearest-first and to show distances
+   when the server hasn't supplied one. */
+const distanceKm = (lat1, lng1, lat2, lng2) => {
+  if (lat1 == null || lng1 == null || lat2 == null || lng2 == null) return null;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const a = Math.sin(toRad(lat2 - lat1) / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lng2 - lng1) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(a));
+};
+const formatDistance = (km) => km == null ? null : km < 1 ? `${Math.round(km * 1000)} m away` : `${km.toFixed(1)} km away`;
+// Worker initials for avatars — module level, so both the reply cards
+// AND the worker profile pop-up (which renders outside the card) can use it.
+// It used to live inside the request card, which crashed the whole page
+// with "initials is not defined" the moment the pop-up opened.
+const initials = (name) => (name || "Worker").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
 function CalendarModal({ selected, onSelect, onClose }) {
   const today = new Date();
@@ -477,6 +494,8 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, initialDraft, title = "
                 city,
                 urgency,
                 scheduled_date: date || null,
+                latitude: coordinates.latitude,
+                longitude: coordinates.longitude,
               });
               setDone(true);
             } catch (submitError) {
@@ -518,6 +537,8 @@ function WorkerPage({ onBack, onSubmit, notice }) {
   const [password, setPassword] = useState("");
   const [experience, setExperience] = useState("");
   const [pricing, setPricing] = useState("");
+  const [coords, setCoords] = useState(null);
+  const [locating, setLocating] = useState(false);
   const [done, setDone] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -555,6 +576,13 @@ function WorkerPage({ onBack, onSubmit, notice }) {
             <input type="text" value={area} onChange={(e) => { setArea(e.target.value); setDone(false); }} placeholder="e.g. Arera Colony, Bhopal" />
           </label>
           <p className="hint">Include your city as a comma-separated part of the area (for example, “Arera Colony, Bhopal”) to receive matching requests across that city.</p>
+          <button type="button" className="btn btn-small btn-outline" disabled={locating} onClick={async () => {
+            setLocating(true); setError("");
+            try { setCoords(await getCurrentLocation()); }
+            catch (e) { setError(e.message); }
+            finally { setLocating(false); }
+          }}>{locating ? "Detecting location…" : coords ? "✓ Location saved — tap to update it" : "📍 Use my current location"}</button>
+          <p className="hint">Your location is how nearby jobs find you — requests within 25 km show up first. Without it, matching falls back to your area text.</p>
 
           <label>
             When can you work?
@@ -568,7 +596,7 @@ function WorkerPage({ onBack, onSubmit, notice }) {
 
           <button className="btn" disabled={!ready || saving} onClick={async () => {
             setSaving(true); setError("");
-            try { await onSubmit({ name, phone, email, password, profession: professionName, area, availability, experience, pricing }); setDone(true); }
+            try { await onSubmit({ name, phone, email, password, profession: professionName, area, availability, experience, pricing, latitude: coords?.latitude ?? null, longitude: coords?.longitude ?? null }); setDone(true); }
             catch (e) { setError(e.message); }
             finally { setSaving(false); }
           }}>{saving ? "Creating account…" : "Create worker account"}</button>
@@ -606,6 +634,31 @@ function CustomerRequestsPage({ onBack, user }) {
   const [vanishingId, setVanishingId] = useState(null);
   const [expandedId, setExpandedId] = useState(null); // tap to expand (touch / no hover)
   const [sortBy, setSortBy] = useState("arrival"); // arrival | price | rating | jobs
+  // Worker profile pop-up: { reply, request } when open, else null.
+  const [profileWorker, setProfileWorker] = useState(null);
+  const [workerProfile, setWorkerProfile] = useState(null);
+  const [workerProfileLoading, setWorkerProfileLoading] = useState(false);
+  const [workerProfileError, setWorkerProfileError] = useState("");
+
+  // Close the pop-up on Escape, like the calendar modal.
+  useEffect(() => {
+    if (!profileWorker) return undefined;
+    const onKey = (e) => e.key === "Escape" && setProfileWorker(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [profileWorker]);
+
+  const openWorkerProfile = async (reply, request) => {
+    setProfileWorker({ reply, request });
+    setWorkerProfile(null);
+    setWorkerProfileError("");
+    setWorkerProfileLoading(true);
+    const { data, error: rpcError } = await supabase.rpc("get_worker_public_profile", { p_worker_id: reply.worker_id });
+    if (rpcError) setWorkerProfileError(rpcError.message);
+    else if (!data || data.length === 0) setWorkerProfileError("This worker's profile could not be loaded.");
+    else setWorkerProfile(data[0]);
+    setWorkerProfileLoading(false);
+  };
 
   const load = useCallback(async (quiet) => {
     if (!quiet) setLoading(true);
@@ -728,9 +781,16 @@ function CustomerRequestsPage({ onBack, user }) {
             if (sortBy === "price") return (a.offer_price ?? Infinity) - (b.offer_price ?? Infinity);
             if (sortBy === "rating") return (Number(b.avg_rating) || 0) - (Number(a.avg_rating) || 0);
             if (sortBy === "jobs") return (Number(b.works_done) || 0) - (Number(a.works_done) || 0);
+            if (sortBy === "distance") {
+              const da = a.distance_km ?? distanceKm(request.latitude, request.longitude, a.latitude, a.longitude);
+              const db = b.distance_km ?? distanceKm(request.latitude, request.longitude, b.latitude, b.longitude);
+              if (da == null && db == null) return 0;
+              if (da == null) return 1;
+              if (db == null) return -1;
+              return da - db;
+            }
             return 0;
           });
-          const initials = (name) => (name || "Worker").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
           return (
             <article
               key={request.request_id}
@@ -754,6 +814,9 @@ function CustomerRequestsPage({ onBack, user }) {
                 {accepted && request.status === "accepted" && (
                   <p className="success">Accepted by {accepted.worker_name || "your worker"}{accepted.worker_phone ? ` · 📞 ${accepted.worker_phone}` : ""}. Contact them to confirm a time.</p>
                 )}
+                {accepted && request.status === "accepted" && (
+                  <p className="hint">Payment: pay after the work is done — cash or UPI, at the price you agreed with {accepted.worker_name || "your worker"}.</p>
+                )}
                 {request.status === "completed" && (
                   <p className="success"><span className="check-pop">✓</span> Work completed — thanks!</p>
                 )}
@@ -767,6 +830,14 @@ function CustomerRequestsPage({ onBack, user }) {
                     ))}
                   </div>
                 )}
+                {request.latitude != null && request.longitude != null && (request.responses || []).some((r) => r.latitude != null) && (
+                  <Suspense fallback={<p className="hint">Loading map…</p>}>
+                    <MapView
+                      location={{ latitude: request.latitude, longitude: request.longitude }}
+                      pins={(request.responses || []).filter((r) => r.latitude != null).map((r) => ({ latitude: r.latitude, longitude: r.longitude, label: `${r.worker_name || "Worker"}${r.distance_km != null ? ` · ${r.distance_km} km away` : ""}` }))}
+                    />
+                  </Suspense>
+                )}
                 <div className="replies-head">
                   <h4 style={{ margin: 0 }}>Worker replies ({(request.responses || []).length})</h4>
                   {(request.responses || []).length > 1 && (
@@ -776,6 +847,7 @@ function CustomerRequestsPage({ onBack, user }) {
                         <option value="price">Price: low to high</option>
                         <option value="rating">Rating: high to low</option>
                         <option value="jobs">Most jobs done</option>
+                        <option value="distance">Nearest first</option>
                       </select>
                     </label>
                   )}
@@ -784,12 +856,14 @@ function CustomerRequestsPage({ onBack, user }) {
                 {sortedResponses.map((r) => (
                   <div key={r.worker_id} className={`reply-card animate-in ${r.status === "accepted" ? "reply-card--accepted" : ""}`}>
                     <div className="reply-head">
-                      <span className="reply-avatar" aria-hidden="true">{initials(r.worker_name)}</span>
-                      <div>
-                        <strong>{r.worker_name || "Worker"}</strong>
-                        {bestRating !== null && Number(r.avg_rating) === bestRating && <span className="reply-best">★ Best rated</span>}
-                        <span className="table-subtext">{r.experience ? `${r.experience} yrs experience` : ""}{r.starting_price ? ` · from ₹${r.starting_price}` : ""}</span>
-                      </div>
+                      <button type="button" className="reply-profile-btn" onClick={() => void openWorkerProfile(r, request)} aria-label={`View ${r.worker_name || "worker"}'s profile`}>
+                        <span className="reply-avatar" aria-hidden="true">{initials(r.worker_name)}</span>
+                        <span className="reply-identity">
+                          <strong>{r.worker_name || "Worker"} <span className="reply-view-profile">View profile ›</span></strong>
+                          {bestRating !== null && Number(r.avg_rating) === bestRating && <span className="reply-best">★ Best rated</span>}
+                          <span className="table-subtext">{r.experience ? `${r.experience} yrs experience` : ""}{r.starting_price ? ` · from ₹${r.starting_price}` : ""}</span>
+                        </span>
+                      </button>
                       {r.status === "counteroffer" && r.offer_price != null && (
                         <span className="reply-price">₹{r.offer_price}</span>
                       )}
@@ -801,6 +875,7 @@ function CustomerRequestsPage({ onBack, user }) {
                         : Number(r.works_done || 0) > 0
                           ? `No reviews yet · ${r.works_done} job${Number(r.works_done || 1) === 1 ? "" : "s"} done`
                           : "No reviews yet · New worker"}
+                      {formatDistance(r.distance_km ?? distanceKm(request.latitude, request.longitude, r.latitude, r.longitude)) ? ` · 📍 ${formatDistance(r.distance_km ?? distanceKm(request.latitude, request.longitude, r.latitude, r.longitude))}` : ""}
                     </p>
                     {r.message && <p style={{ margin: "8px 0 0" }}>{r.message}</p>}
                     {r.status === "rejected" && <p className="hint" style={{ margin: "8px 0 0" }}>Offer withdrawn.</p>}
@@ -863,6 +938,64 @@ function CustomerRequestsPage({ onBack, user }) {
           </>
         );
       })()}
+      {profileWorker && createPortal(
+        <div className="modal-backdrop" onClick={() => setProfileWorker(null)}>
+          <div className="modal modal--worker" role="dialog" aria-label={`Profile of ${profileWorker.reply.worker_name || "worker"}`} onClick={(e) => e.stopPropagation()}>
+            <button className="back" style={{ alignSelf: "flex-end" }} onClick={() => setProfileWorker(null)} aria-label="Close profile">✕ Close</button>
+            <div className="worker-modal-head">
+              <span className="reply-avatar worker-modal-avatar" aria-hidden="true">{initials(profileWorker.reply.worker_name)}</span>
+              <div>
+                <h3 style={{ margin: 0 }}>{profileWorker.reply.worker_name || "Worker"}</h3>
+                <p className="hint" style={{ margin: "4px 0 0" }}>
+                  {profileWorker.reply.avg_rating
+                    ? `★ ${profileWorker.reply.avg_rating} · ${profileWorker.reply.review_count} review${Number(profileWorker.reply.review_count) === 1 ? "" : "s"} · ${Number(profileWorker.reply.works_done || 0)} jobs done`
+                    : "No reviews yet · New worker"}
+                  {formatDistance(profileWorker.reply.distance_km ?? distanceKm(profileWorker.request.latitude, profileWorker.request.longitude, profileWorker.reply.latitude, profileWorker.reply.longitude)) ? ` · 📍 ${formatDistance(profileWorker.reply.distance_km ?? distanceKm(profileWorker.request.latitude, profileWorker.request.longitude, profileWorker.reply.latitude, profileWorker.reply.longitude))}` : ""}
+                </p>
+              </div>
+            </div>
+            {workerProfileLoading && (<><SkeletonCard /><SkeletonCard /></>)}
+            {workerProfileError && <p className="form-error" role="alert">{workerProfileError}</p>}
+            {workerProfile && (
+              <>
+                {(workerProfile.skills || []).length > 0 && (
+                  <div className="skill-chips" aria-label="Skills">
+                    {workerProfile.skills.map((s) => <span key={s} className="skill-chip">{s}</span>)}
+                  </div>
+                )}
+                <dl className="worker-modal-facts">
+                  {workerProfile.service_area && <div><dt>Service area</dt><dd>{workerProfile.service_area}</dd></div>}
+                  {workerProfile.experience != null && <div><dt>Experience</dt><dd>{workerProfile.experience} yrs</dd></div>}
+                  {workerProfile.availability && <div><dt>Availability</dt><dd>{workerProfile.availability}</dd></div>}
+                  {workerProfile.starting_price != null && <div><dt>Starting price</dt><dd>₹{workerProfile.starting_price}</dd></div>}
+                </dl>
+                <div>
+                  <h4 style={{ margin: "0 0 8px" }}>Their offer on this request</h4>
+                  <p style={{ margin: 0 }}>
+                    {profileWorker.reply.status === "counteroffer" && profileWorker.reply.offer_price != null ? `₹${profileWorker.reply.offer_price}` : profileWorker.reply.status === "accepted" ? "Accepted" : "No price quoted yet"}
+                    {profileWorker.reply.message ? ` — ${profileWorker.reply.message}` : ""}
+                  </p>
+                  {profileWorker.request.status === "open" && profileWorker.reply.status === "counteroffer" && (
+                    <button className="btn btn-small" style={{ marginTop: 10 }} disabled={savingId === profileWorker.request.request_id} onClick={() => { void act(profileWorker.request.request_id, "accept_counteroffer", { p_request_id: profileWorker.request.request_id, p_worker_id: profileWorker.reply.worker_id }).then(() => setProfileWorker(null)); }}>Accept ₹{profileWorker.reply.offer_price}</button>
+                  )}
+                </div>
+                <div>
+                  <h4 style={{ margin: "0 0 8px" }}>Recent reviews ({Number(workerProfile.review_count || 0)})</h4>
+                  {(workerProfile.reviews || []).length === 0 && <p className="hint">No reviews yet — this worker is new to Homigo.</p>}
+                  {(workerProfile.reviews || []).map((rev, i) => (
+                    <div key={`${rev.created_at}-${i}`} className="worker-review">
+                      <p style={{ margin: 0 }}>{"★".repeat(Math.max(0, Math.min(5, Number(rev.rating) || 0)))}{"☆".repeat(5 - Math.max(0, Math.min(5, Number(rev.rating) || 0)))} <span className="table-subtext">{rev.customer_name || "Customer"}</span></p>
+                      {rev.comment && <p style={{ margin: "4px 0 0" }}>{rev.comment}</p>}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            <p className="hint" style={{ margin: 0 }}>Phone number is shared only after you accept this worker — same as on the reply card.</p>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }
@@ -882,7 +1015,7 @@ function WorkerDashboard({ user, onEditProfile }) {
   const loadRequests = useCallback(async () => {
     const { data: worker, error: workerError } = await supabase
       .from("worker_profiles")
-      .select("service_area, approval_status, skills, experience, availability, starting_price, pricing")
+      .select("service_area, approval_status, skills, experience, availability, starting_price, pricing, latitude, longitude")
       .eq("id", user.id)
       .maybeSingle();
     setError("");
@@ -895,7 +1028,7 @@ function WorkerDashboard({ user, onEditProfile }) {
     // check here, in the SQL policies, and in accept_service_request.
 
     const [{ data: jobs, error: jobsError }, { data: ownResponses, error: responsesError }, { data: reviews }] = await Promise.all([
-      supabase.from("service_requests").select("id, customer_id, service, description, area, city, urgency, scheduled_date, status, accepted_by, created_at")
+      supabase.from("service_requests").select("id, customer_id, service, description, area, city, urgency, scheduled_date, status, accepted_by, created_at, latitude, longitude")
         .order("created_at", { ascending: false }),
       supabase.from("worker_request_responses").select("request_id, status, offer_price, message")
         .eq("worker_id", user.id),
@@ -904,7 +1037,17 @@ function WorkerDashboard({ user, onEditProfile }) {
     if (jobsError || responsesError) {
       setError(jobsError?.message || responsesError?.message || "Could not load requests.");
     } else {
-      setRequests(jobs || []);
+      // Nearest first by real distance; requests without coordinates
+      // (old data) fall back to newest-first at the end.
+      const sorted = [...(jobs || [])].sort((a, b) => {
+        const da = distanceKm(worker?.latitude, worker?.longitude, a.latitude, a.longitude);
+        const db = distanceKm(worker?.latitude, worker?.longitude, b.latitude, b.longitude);
+        if (da == null && db == null) return 0;
+        if (da == null) return 1;
+        if (db == null) return -1;
+        return da - db;
+      });
+      setRequests(sorted);
       setResponses(Object.fromEntries((ownResponses || []).map((response) => [response.request_id, response])));
       setMyReviews(reviews || []);
     }
@@ -1048,7 +1191,7 @@ function WorkerDashboard({ user, onEditProfile }) {
               <tr>
                 <td><strong>{request.service}</strong><span className="table-subtext">{request.urgency}</span></td>
                 <td>{request.description}</td>
-                <td>{request.area}, {request.city}<span className="table-subtext">{request.scheduled_date ? formatDate(request.scheduled_date) : "Flexible date"}</span></td>
+                <td>{request.area}, {request.city}<span className="table-subtext">{request.scheduled_date ? formatDate(request.scheduled_date) : "Flexible date"}</span>{formatDistance(distanceKm(workerProfile?.latitude, workerProfile?.longitude, request.latitude, request.longitude)) && <span className="table-subtext">📍 {formatDistance(distanceKm(workerProfile?.latitude, workerProfile?.longitude, request.latitude, request.longitude))}</span>}</td>
                 <td>{request.accepted_by === user.id ? "Accepted by you" : response?.status === "counteroffer" ? `Offer sent · ₹${response.offer_price}` : response?.status || "Awaiting response"}
                   {response?.message && <span className="table-subtext">{response.message}</span>}
                 </td>
@@ -1089,6 +1232,8 @@ function ProfilePage({ user, onBack, onSignOut }) {
   const [experience, setExperience] = useState("");
   const [pricing, setPricing] = useState("");
   const [skill, setSkill] = useState("");
+  const [coords, setCoords] = useState(null);
+  const [locating, setLocating] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true); setError("");
@@ -1103,6 +1248,7 @@ function ProfilePage({ user, onBack, onSignOut }) {
       setAvailability(s.availability || "Anytime");
       setExperience(s.experience ?? "");
       setPricing(s.pricing ?? "");
+      setCoords(s.latitude != null && s.longitude != null ? { latitude: s.latitude, longitude: s.longitude } : null);
       setSkill(
         s.skills && WORKER_OPTIONS.some((o) => o.name === s.skills[0])
           ? s.skills[0]
@@ -1125,6 +1271,8 @@ function ProfilePage({ user, onBack, onSignOut }) {
       p_availability: stats?.role === "worker" ? availability : null,
       p_experience: stats?.role === "worker" && experience !== "" ? Number(experience) : null,
       p_pricing: stats?.role === "worker" && pricing !== "" ? Number(pricing) : null,
+      p_latitude: stats?.role === "worker" ? coords?.latitude ?? null : null,
+      p_longitude: stats?.role === "worker" ? coords?.longitude ?? null : null,
     });
     if (rpcError) setError(rpcError.message);
     else { setNotice("Profile saved."); await load(); }
@@ -1148,7 +1296,9 @@ function ProfilePage({ user, onBack, onSignOut }) {
       area !== (stats.area || "") ||
       availability !== (stats.availability || "Anytime") ||
       String(experience ?? "") !== String(stats.experience ?? "") ||
-      String(pricing ?? "") !== String(stats.pricing ?? "")
+      String(pricing ?? "") !== String(stats.pricing ?? "") ||
+      (coords?.latitude ?? null) !== (stats.latitude ?? null) ||
+      (coords?.longitude ?? null) !== (stats.longitude ?? null)
     ));
   return (
     <div className="page container animate-in">
@@ -1182,6 +1332,13 @@ function ProfilePage({ user, onBack, onSignOut }) {
             </label>
             <p className="hint">Choose one of the available professions — there is no custom option.</p>
             <label>Area you work in<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Arera Colony, Bhopal" /></label>
+            <button type="button" className="btn btn-small btn-outline" disabled={locating} onClick={async () => {
+              setLocating(true); setError("");
+              try { setCoords(await getCurrentLocation()); }
+              catch (e) { setError(e.message); }
+              finally { setLocating(false); }
+            }}>{locating ? "Detecting location…" : coords ? "✓ Location saved — tap to update it" : "📍 Use my current location"}</button>
+            <p className="hint">Jobs within 25 km of this location show up first for you.</p>
             <label>When can you work?<select value={availability} onChange={(e) => setAvailability(e.target.value)}>{["Anytime", "Weekdays", "Weekends", "Evenings only", "Part-time"].map((a) => <option key={a}>{a}</option>)}</select></label>
             <label>Years of experience<input type="number" min="0" value={experience} onChange={(e) => setExperience(e.target.value)} /></label>
             <label>Starting price (INR)<input type="number" min="0" value={pricing} onChange={(e) => setPricing(e.target.value)} placeholder="e.g. 500" /></label>
@@ -1199,7 +1356,7 @@ function ProfilePage({ user, onBack, onSignOut }) {
           {(stats.reviews || []).length === 0 && <p className="hint">No reviews yet — they will appear here after you complete jobs.</p>}
           {(stats.reviews || []).map((r, i) => (
             <div key={i} className="form-card" style={{ marginTop: 12 }}>
-              <strong>{"★".repeat(r.rating)}{"☆".repeat(5 - r.rating)}</strong>
+              <strong>{"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}{"☆".repeat(5 - Math.max(0, Math.min(5, Number(r.rating) || 0)))}</strong>
               <span className="table-subtext">{r.customer_name || "Customer"}</span>
               {r.comment && <p>{r.comment}</p>}
             </div>
@@ -1291,6 +1448,8 @@ export default function App() {
       starting_price: price,
       pricing: price,
       availability: details.availability || null,
+      latitude: details.latitude ?? null,
+      longitude: details.longitude ?? null,
       approval_status: "pending",
     }, { onConflict: "id" });
     if (workerError) throw workerError;
@@ -1308,6 +1467,7 @@ export default function App() {
         pricing: details.pricing === "" ? null : Number(details.pricing),
         starting_price: details.pricing === "" ? null : Number(details.pricing),
         area: details.area || null, service_area: details.area || null, availability: details.availability || null,
+        latitude: details.latitude ?? null, longitude: details.longitude ?? null,
       } },
     });
     if (error) throw error;
@@ -1335,6 +1495,8 @@ export default function App() {
       city: request.city,
       urgency: request.urgency,
       scheduled_date: request.scheduled_date,
+      latitude: request.latitude ?? null,
+      longitude: request.longitude ?? null,
     });
     if (error) throw error;
     setAuthError("");

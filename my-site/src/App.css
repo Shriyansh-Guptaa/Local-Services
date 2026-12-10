@@ -322,3 +322,21 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- Worker profile pop-up (My Requests) ---------- */
+/* Theme variables only, so the pop-up reads in light and dark mode. */
+.reply-profile-btn { display: flex; align-items: flex-start; gap: 10px; flex: 1; min-width: 0; background: transparent; border: 0; padding: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.reply-profile-btn:hover .reply-view-profile { text-decoration: underline; }
+.reply-identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
+.reply-identity strong { font-size: 1rem; }
+.reply-view-profile { font-size: .8rem; font-weight: 600; color: var(--primary); white-space: nowrap; }
+.modal--worker { width: min(520px, 100%); max-height: 85vh; overflow-y: auto; }
+.worker-modal-head { display: flex; align-items: flex-start; gap: 12px; }
+.worker-modal-avatar { width: 56px; height: 56px; font-size: 1.2rem; }
+.skill-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.skill-chip { font-size: .8rem; font-weight: 600; color: var(--primary); background: var(--soft); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; }
+.worker-modal-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 0; }
+.worker-modal-facts dt { font-size: .75rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.worker-modal-facts dd { margin: 2px 0 0; font-weight: 600; color: var(--ink); }
+.worker-review { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 10px; }
+.worker-review:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }

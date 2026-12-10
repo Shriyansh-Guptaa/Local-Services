@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 
-export default function MapView({ location }) {
+export default function MapView({ location, pins = [] }) {
   const mapContainer = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
+  const pinMarkersRef = useRef([]);
   const [mapLoaded, setMapLoaded] = useState(false);
   const [error, setError] = useState("");
 
@@ -34,6 +35,19 @@ export default function MapView({ location }) {
       mapRef.current = null;
     };
   }, [location.latitude, location.longitude]);
+
+  // Worker pins (blue) alongside the green "you" pin.
+  useEffect(() => {
+    if (!mapLoaded || !mapRef.current) return;
+    pinMarkersRef.current.forEach((m) => m.remove());
+    pinMarkersRef.current = pins
+      .filter((p) => p.latitude != null && p.longitude != null)
+      .map((p) => new mapboxgl.Marker({ color: p.color || "#4b45b2" })
+        .setLngLat([p.longitude, p.latitude])
+        .setPopup(new mapboxgl.Popup().setText(p.label || "Worker"))
+        .addTo(mapRef.current));
+    return () => { pinMarkersRef.current.forEach((m) => m.remove()); pinMarkersRef.current = []; };
+  }, [mapLoaded, JSON.stringify(pins)]);
 
   useEffect(() => {
     if (!mapLoaded || !mapRef.current) return;
