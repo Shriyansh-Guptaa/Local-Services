@@ -31,20 +31,6 @@ const SERVICE_OPTIONS = [
 // Customers can still pick "Other" for a service (see SERVICE_OPTIONS).
 const WORKER_OPTIONS = SERVICE_OPTIONS.filter((o) => o.name !== "Other");
 
-const EXISTING = [
-  "Offline searching and referrals",
-  "Online discovery with inconsistent options",
-  "Limited comparison tools and opaque pricing",
-  "Many platforms force fixed worker schedules",
-];
-
-const PROPOSED = [
-  "Flexible worker availability and part-time opportunities",
-  "Transparent quotations and easy price comparison",
-  "Curated nearby worker discovery with skill verification",
-  "Streamlined booking flow for urgent and scheduled work",
-];
-
 const STEPS = [
   { icon: "📋", label: "Select service" },
   { icon: "📝", label: "Describe problem" },
@@ -881,7 +867,7 @@ function CustomerRequestsPage({ onBack, user }) {
   );
 }
 
-function WorkerDashboard({ user }) {
+function WorkerDashboard({ user, onEditProfile }) {
   const [workerProfile, setWorkerProfile] = useState(null);
   const [requests, setRequests] = useState([]);
   const [responses, setResponses] = useState({});
@@ -891,11 +877,12 @@ function WorkerDashboard({ user }) {
   const [savingId, setSavingId] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [myReviews, setMyReviews] = useState([]);
 
   const loadRequests = useCallback(async () => {
     const { data: worker, error: workerError } = await supabase
       .from("worker_profiles")
-      .select("area, approval_status, skills")
+      .select("service_area, approval_status, skills, experience, availability, starting_price, pricing")
       .eq("id", user.id)
       .maybeSingle();
     setError("");
@@ -907,17 +894,19 @@ function WorkerDashboard({ user }) {
     //   if (worker?.approval_status !== "approved") { ... return; }
     // check here, in the SQL policies, and in accept_service_request.
 
-    const [{ data: jobs, error: jobsError }, { data: ownResponses, error: responsesError }] = await Promise.all([
+    const [{ data: jobs, error: jobsError }, { data: ownResponses, error: responsesError }, { data: reviews }] = await Promise.all([
       supabase.from("service_requests").select("id, customer_id, service, description, area, city, urgency, scheduled_date, status, accepted_by, created_at")
         .order("created_at", { ascending: false }),
       supabase.from("worker_request_responses").select("request_id, status, offer_price, message")
         .eq("worker_id", user.id),
+      supabase.from("service_reviews").select("rating").eq("worker_id", user.id),
     ]);
     if (jobsError || responsesError) {
       setError(jobsError?.message || responsesError?.message || "Could not load requests.");
     } else {
       setRequests(jobs || []);
       setResponses(Object.fromEntries((ownResponses || []).map((response) => [response.request_id, response])));
+      setMyReviews(reviews || []);
     }
     setLoading(false);
   }, [user.id]);
@@ -963,12 +952,20 @@ function WorkerDashboard({ user }) {
     setSavingId(null);
   };
 
+  const myJobs = requests.filter((r) => r.accepted_by === user.id);
+  const openRequests = requests.filter((r) => r.status === "open");
+  const offersSent = Object.values(responses).filter((r) => r.status === "counteroffer").length;
+  const avgRating = myReviews.length
+    ? (myReviews.reduce((sum, r) => sum + Number(r.rating), 0) / myReviews.length).toFixed(1)
+    : null;
+  const price = workerProfile?.starting_price ?? workerProfile?.pricing;
+
   return (
     <div className="page container animate-in">
       <div className="dashboard-heading">
         <div>
           <h1 className="page-title">Service requests near you</h1>
-          <p className="intro">Live requests matching your city and service area: {workerProfile?.area || "area not set"}</p>
+          <p className="intro">Live requests matching your city and service area: {workerProfile?.service_area || "area not set"}</p>
         </div>
         <button className="btn btn-outline btn-small" onClick={() => { setLoading(true); void loadRequests(); }} disabled={loading}>Refresh</button>
       </div>
@@ -977,8 +974,67 @@ function WorkerDashboard({ user }) {
       {workerProfile && workerProfile.approval_status !== "approved" && (
         <p className="hint">Approval is skipped for now — you can accept and bargain on requests straight away.</p>
       )}
+      {!loading && !workerProfile && (
+        <div className="form-card" style={{ marginBottom: 20 }}>
+          <h3>Your worker profile is missing</h3>
+          <p>We could not find your worker details, so no requests can match you yet. Run <code>supabase-restore-deleted-profiles.sql</code> in Supabase, then refresh this page — or open your Profile and save your profession and service area.</p>
+          <button className="btn btn-small" onClick={onEditProfile}>Open my profile</button>
+        </div>
+      )}
+      {!loading && workerProfile && (!workerProfile.service_area || !(workerProfile.skills || []).length) && (
+        <div className="form-card" style={{ marginBottom: 20 }}>
+          <h3>Finish your profile to get jobs</h3>
+          <p>Requests only reach you when your profession and service area are set — right now {(!workerProfile.skills || []).length ? "your service area is missing" : "your profession is missing"}. Customers in your city can't find you until then.</p>
+          <button className="btn btn-small" onClick={onEditProfile}>Complete my profile</button>
+        </div>
+      )}
+      <div className="grid grid-4" style={{ marginBottom: 20 }}>
+        <div className="card"><h3>{openRequests.length}</h3><p>Open requests</p></div>
+        <div className="card"><h3>{myJobs.filter((r) => r.status === "accepted").length}</h3><p>Jobs accepted</p></div>
+        <div className="card"><h3>{myJobs.filter((r) => r.status === "completed").length}</h3><p>Jobs done</p></div>
+        <div className="card"><h3>{avgRating ? `${avgRating}★` : "—"}</h3><p>{myReviews.length ? `Rating · ${myReviews.length} review${myReviews.length === 1 ? "" : "s"}` : "No reviews yet"}</p></div>
+      </div>
+      <div className="form-card" style={{ maxWidth: "none", marginBottom: 20 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
+          <div>
+            <h3 style={{ marginTop: 0 }}>{(workerProfile?.skills || []).join(", ") || "Worker"}</h3>
+            <p className="hint" style={{ margin: 0 }}>
+              {workerProfile?.service_area || "Service area not set"}
+              {workerProfile?.experience ? ` · ${workerProfile.experience} yrs experience` : ""}
+              {price ? ` · from ₹${price}` : ""}
+              {workerProfile?.availability ? ` · ${workerProfile.availability}` : ""}
+              {` · ${offersSent} offer${offersSent === 1 ? "" : "s"} sent`}
+            </p>
+          </div>
+          <button className="btn btn-small btn-outline" onClick={onEditProfile}>Edit profile</button>
+        </div>
+      </div>
+      {myJobs.length > 0 && (
+        <>
+          <h2>My jobs</h2>
+          <div className="requests-grid" style={{ marginBottom: 20 }}>
+            {myJobs.map((job) => (
+              <div key={job.id} className="request-card">
+                <div className="request-card-head"><h3>{job.service}</h3><span className={`status-pill ${job.status}`}>{job.status}</span></div>
+                <p className="request-card-summary">{job.description}</p>
+                <p className="hint request-card-meta">{job.area}, {job.city}{job.scheduled_date ? ` · ${formatDate(job.scheduled_date)}` : ""} · {job.urgency}</p>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      <h2>Open requests</h2>
       {!loading && requests.length === 0 && (
-        <div className="empty-state"><h2>No matching requests in your city yet</h2><p>New requests for your listed services in {workerProfile.area} will appear here live.</p></div>
+        <div className="empty-state">
+          <h2>No matching requests in your city yet</h2>
+          <p>New requests for your listed services in {workerProfile?.service_area || "your area"} will appear here live. Until then, here's how it works:</p>
+          <ol style={{ listStyle: "decimal", paddingLeft: 20, marginTop: 12 }}>
+            <li>A customer near you sends a request for your service.</li>
+            <li>It shows up here — Accept it straight away, or Bargain with your price.</li>
+            <li>Once accepted, you get the customer's phone number and confirm a time.</li>
+          </ol>
+          <p style={{ marginTop: 12 }}>Tip: requests only match the city in your service area, so keep it as "Area, City" — e.g. "Arera Colony, Bhopal".</p>
+        </div>
       )}
       {loading && (<><SkeletonCard /><SkeletonCard /></>)}
       <div className="request-table-wrap">
@@ -1215,11 +1271,29 @@ export default function App() {
     window.localStorage.setItem("local-services-theme", darkMode ? "dark" : "light");
   }, [darkMode]);
 
+  // Split storage: everyone gets a profiles row (identity + role).
+  // Workers ALSO get a worker_profiles row (skills, service area,
+  // price). Customers get no worker_profiles row. The auth trigger
+  // does the same at signup; this is the belt-and-braces copy for
+  // accounts created while email confirmation was pending.
   const ensureProfile = async (user, details, role) => {
     const { error } = await supabase.from("profiles").upsert({
       id: user.id, full_name: details.name, phone: details.phone, role,
     }, { onConflict: "id" });
     if (error) throw error;
+    if (role !== "worker") return;
+    const price = details.pricing === "" || details.pricing == null ? null : Number(details.pricing);
+    const { error: workerError } = await supabase.from("worker_profiles").upsert({
+      id: user.id,
+      skills: details.profession ? [details.profession] : [],
+      experience: details.experience === "" || details.experience == null ? 0 : Number(details.experience),
+      service_area: details.area || null,
+      starting_price: price,
+      pricing: price,
+      availability: details.availability || null,
+      approval_status: "pending",
+    }, { onConflict: "id" });
+    if (workerError) throw workerError;
   };
 
   const signUp = async ({ role, ...details }) => {
@@ -1232,7 +1306,8 @@ export default function App() {
         skills: details.profession ? [details.profession] : [],
         experience: details.experience === "" ? 0 : Number(details.experience),
         pricing: details.pricing === "" ? null : Number(details.pricing),
-        area: details.area || null, availability: details.availability || null,
+        starting_price: details.pricing === "" ? null : Number(details.pricing),
+        area: details.area || null, service_area: details.area || null, availability: details.availability || null,
       } },
     });
     if (error) throw error;
@@ -1325,7 +1400,7 @@ export default function App() {
       </header>
 
       {session && profileLoading && <div className="page container"><p className="hint">Loading your account…</p></div>}
-      {session && !profileLoading && profile?.role === "worker" && view !== "profile" && <WorkerDashboard user={session.user} />}
+      {session && !profileLoading && profile?.role === "worker" && view !== "profile" && <WorkerDashboard user={session.user} onEditProfile={() => setView("profile")} />}
       {session && !profileLoading && !profile?.role && <div className="page container"><h1 className="page-title">Account role not found</h1><p className="intro">Your profile needs a customer or worker role before you can continue.</p></div>}
       {session && !profileLoading && profile?.role === "customer" && view === "myRequests" && (
         <CustomerRequestsPage user={session.user} onBack={() => setView("home")} />
@@ -1389,20 +1464,6 @@ export default function App() {
               {SERVICES.map((s) => <Card key={s.title} {...s} />)}
             </div>
             <p className="note">Plus: plumbing, appliance repair, landscaping, and more — all searchable in one app.</p>
-          </Section>
-
-          {/* Comparison */}
-          <Section id="compare" title="Existing System vs Proposed System" alt>
-            <div className="grid grid-2">
-              <div className="panel panel-old">
-                <h3>Existing System</h3>
-                <ul>{EXISTING.map((i) => <li key={i}>✕ {i}</li>)}</ul>
-              </div>
-              <div className="panel panel-new">
-                <h3>Our Proposed System</h3>
-                <ul>{PROPOSED.map((i) => <li key={i}>✓ {i}</li>)}</ul>
-              </div>
-            </div>
           </Section>
 
           {/* Booking workflow */}
