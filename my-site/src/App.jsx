@@ -24,12 +24,13 @@ const SERVICE_OPTIONS = [
   { icon: "🚿", name: "Plumbing" },
   { icon: "🔧", name: "Appliance repair" },
   { icon: "🌿", name: "Landscaping" },
-  { icon: "➕", name: "Other" },
+  // "Other" removed for now — to be added back later as a customer-only
+  // custom service. Workers were already limited to these 6.
 ];
 
 // Workers can ONLY choose from these — no "Other", no free text.
-// Customers can still pick "Other" for a service (see SERVICE_OPTIONS).
-const WORKER_OPTIONS = SERVICE_OPTIONS.filter((o) => o.name !== "Other");
+// (Customers use the same 6 for now; "Other" will be added back later.)
+const WORKER_OPTIONS = SERVICE_OPTIONS;
 
 const STEPS = [
   { icon: "📋", label: "Select service" },
@@ -48,10 +49,11 @@ const URGENCY = [
 
 /* ---------- Small reusable pieces ---------- */
 
-function Section({ id, title, intro, alt, children }) {
+function Section({ id, title, intro, alt, eyebrow, children }) {
   return (
     <section id={id} className={`section ${alt ? "section-alt" : ""}`}>
       <div className="container">
+        {eyebrow && <p className="section-eyebrow">{eyebrow}</p>}
         <h2>{title}</h2>
         {intro && <p className="intro">{intro}</p>}
         {children}
@@ -422,8 +424,9 @@ function CustomerSignupPage({ onBack, onSubmit, notice }) {
 /* ---------- Page: customer ---------- */
 
 function CustomerPage({ onBack, onSubmit, onRequireAuth, initialDraft, title = "What kind of assistance are you looking for?" }) {
-  const [service, setService] = useState(initialDraft?.service || "");
-  const [otherText, setOtherText] = useState("");
+  // An old saved booking draft could still carry service "Other";
+  // treat it as unpicked so the customer chooses one of the 6.
+  const [service, setService] = useState(initialDraft?.service && initialDraft.service !== "Other" ? initialDraft.service : "");
   const [problem, setProblem] = useState(initialDraft?.problem || "");
   const [location, setLocation] = useState(initialDraft?.location || "");
   const [urgency, setUrgency] = useState(initialDraft?.urgency || "normal");
@@ -434,26 +437,16 @@ function CustomerPage({ onBack, onSubmit, onRequireAuth, initialDraft, title = "
   const [currentLocation, setCurrentLocation] = useState(null);
   const [error, setError] = useState("");
 
-  const serviceName = service === "Other" ? otherText.trim() : service;
+  const serviceName = service;
   const ready = serviceName && problem.trim() && location.trim() && (urgency !== "scheduled" || date);
 
   return (
-    <div className="page container">
+    <div className="page page--booking container">
       {onBack && <button className="back" onClick={onBack}>← Back</button>}
       <h1 className="page-title">{title}</h1>
       {initialDraft && <p className="success"><span className="check-pop">✓</span> Your booking details from before you logged in are filled in below — just check them and send.</p>}
 
       <ChoiceGrid selected={service} onSelect={(s) => { setService(s); setDone(false); onRequireAuth?.(); }} />
-
-      {service === "Other" && (
-        <input
-          className="text-input"
-          type="text"
-          placeholder="Tell us what kind of help you need"
-          value={otherText}
-          onChange={(e) => { setOtherText(e.target.value); setDone(false); }}
-        />
-      )}
 
       {service && (
         <div className="form-card">
@@ -830,7 +823,7 @@ function CustomerRequestsPage({ onBack, user }) {
                     ))}
                   </div>
                 )}
-                {request.latitude != null && request.longitude != null && (request.responses || []).some((r) => r.latitude != null) && (
+                {request.status !== "cancelled" && request.latitude != null && request.longitude != null && (request.responses || []).some((r) => r.latitude != null) && (
                   <Suspense fallback={<p className="hint">Loading map…</p>}>
                     <MapView
                       location={{ latitude: request.latitude, longitude: request.longitude }}
@@ -1000,7 +993,7 @@ function CustomerRequestsPage({ onBack, user }) {
   );
 }
 
-function WorkerDashboard({ user, onEditProfile }) {
+function WorkerDashboard({ user, onEditProfile, onViewCompletedJobs }) {
   const [workerProfile, setWorkerProfile] = useState(null);
   const [requests, setRequests] = useState([]);
   const [responses, setResponses] = useState({});
@@ -1096,7 +1089,22 @@ function WorkerDashboard({ user, onEditProfile }) {
   };
 
   const myJobs = requests.filter((r) => r.accepted_by === user.id);
-  const openRequests = requests.filter((r) => r.status === "open");
+  const acceptedJobs = myJobs.filter((r) => r.status === "accepted");
+  // Latest completed first, at most 3 shown here — the rest live on
+  // the Completed jobs page, reached from the "view all" tile.
+  const completedJobs = [...myJobs.filter((r) => r.status === "completed")]
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const latestCompleted = completedJobs.slice(0, 3);
+  const jobCard = (job) => (
+    <div key={job.id} className="request-card">
+      <div className="request-card-head"><h3>{job.service}</h3><span className={`status-pill ${job.status}`}>{job.status}</span></div>
+      <p className="request-card-summary">{job.description}</p>
+      <p className="hint request-card-meta">{job.area}, {job.city}{job.scheduled_date ? ` · ${formatDate(job.scheduled_date)}` : ""} · {job.urgency}</p>
+    </div>
+  );
+  // Live requests only: still open, taken by nobody, not cancelled.
+  // Taken / completed / cancelled jobs live in My jobs / Completed jobs.
+  const openRequests = requests.filter((r) => r.status === "open" && !r.accepted_by);
   const offersSent = Object.values(responses).filter((r) => r.status === "counteroffer").length;
   const avgRating = myReviews.length
     ? (myReviews.reduce((sum, r) => sum + Number(r.rating), 0) / myReviews.length).toFixed(1)
@@ -1155,21 +1163,46 @@ function WorkerDashboard({ user, onEditProfile }) {
       {myJobs.length > 0 && (
         <>
           <h2>My jobs</h2>
-          <div className="requests-grid" style={{ marginBottom: 20 }}>
-            {myJobs.map((job) => (
-              <div key={job.id} className="request-card">
-                <div className="request-card-head"><h3>{job.service}</h3><span className={`status-pill ${job.status}`}>{job.status}</span></div>
-                <p className="request-card-summary">{job.description}</p>
-                <p className="hint request-card-meta">{job.area}, {job.city}{job.scheduled_date ? ` · ${formatDate(job.scheduled_date)}` : ""} · {job.urgency}</p>
-              </div>
-            ))}
-          </div>
+          {acceptedJobs.length > 0 ? (
+            /* Ongoing job(s): no completed jobs here — just the job
+               in progress, with its tracker. Completed jobs live on
+               the Completed jobs page while a job is ongoing. */
+            <div style={{ display: "grid", gap: 16, marginBottom: 20 }}>
+              {acceptedJobs.map((job) => (
+                <div key={job.id} className="request-card request-card--ongoing">
+                  <div className="request-card-head"><h3>{job.service}</h3><span className="status-pill accepted">in progress</span></div>
+                  <p className="request-card-summary">{job.description}</p>
+                  <p className="hint request-card-meta">{job.area}, {job.city}{job.scheduled_date ? ` · ${formatDate(job.scheduled_date)}` : ""} · {job.urgency}</p>
+                  <div className="tracker">
+                    {["Accepted", "In progress", "Completed", "Reviewed"].map((label, i) => (
+                      <div key={label} className={`tracker-step${i === 0 ? " done" : ""}${i === 1 ? " current" : ""}`}>
+                        <span className="tracker-dot">{i === 0 ? "✓" : i + 1}</span>
+                        <span className="tracker-label">{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="hint" style={{ marginTop: 12 }}>Work is in progress — once it&apos;s done, the customer marks the job complete and can leave you a review.</p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="my-jobs-grid" style={{ marginBottom: 20 }}>
+              {latestCompleted.map(jobCard)}
+              {completedJobs.length > 0 && (
+                <button type="button" className="view-all-tile" onClick={onViewCompletedJobs}>
+                  <span className="view-all-arrow">→</span>
+                  View all completed jobs
+                  <small>{completedJobs.length} completed · tap to see every job</small>
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
       <h2>Open requests</h2>
-      {!loading && requests.length === 0 && (
+      {!loading && openRequests.length === 0 && (
         <div className="empty-state">
-          <h2>No matching requests in your city yet</h2>
+          <h2>No live requests right now</h2>
           <p>New requests for your listed services in {workerProfile?.service_area || "your area"} will appear here live. Until then, here's how it works:</p>
           <ol style={{ listStyle: "decimal", paddingLeft: 20, marginTop: 12 }}>
             <li>A customer near you sends a request for your service.</li>
@@ -1181,9 +1214,9 @@ function WorkerDashboard({ user, onEditProfile }) {
       )}
       {loading && (<><SkeletonCard /><SkeletonCard /></>)}
       <div className="request-table-wrap">
-        {requests.length > 0 && <table className="request-table">
+        {openRequests.length > 0 && <table className="request-table">
           <thead><tr><th>Service</th><th>Customer request</th><th>Area / time</th><th>Response</th><th>Actions</th></tr></thead>
-          {requests.map((request) => {
+          {openRequests.map((request) => {
           const response = responses[request.id];
           const offer = offers[request.id] || { price: "", message: "" };
           return (
@@ -1192,14 +1225,14 @@ function WorkerDashboard({ user, onEditProfile }) {
                 <td><strong>{request.service}</strong><span className="table-subtext">{request.urgency}</span></td>
                 <td>{request.description}</td>
                 <td>{request.area}, {request.city}<span className="table-subtext">{request.scheduled_date ? formatDate(request.scheduled_date) : "Flexible date"}</span>{formatDistance(distanceKm(workerProfile?.latitude, workerProfile?.longitude, request.latitude, request.longitude)) && <span className="table-subtext">📍 {formatDistance(distanceKm(workerProfile?.latitude, workerProfile?.longitude, request.latitude, request.longitude))}</span>}</td>
-                <td>{request.accepted_by === user.id ? "Accepted by you" : response?.status === "counteroffer" ? `Offer sent · ₹${response.offer_price}` : response?.status || "Awaiting response"}
+                <td>{response?.status === "counteroffer" ? `Offer sent · ₹${response.offer_price}` : response?.status || "Awaiting response"}
                   {response?.message && <span className="table-subtext">{response.message}</span>}
                 </td>
-                <td>{request.status === "open" ? <div className="request-actions">
+                <td><div className="request-actions">
                   <button className="btn btn-small" disabled={savingId === request.id} onClick={() => respond(request.id, "accepted")}>Accept</button>
                   <button className="btn btn-small btn-outline" disabled={savingId === request.id} onClick={() => setOpenOffer(openOffer === request.id ? null : request.id)}>Bargain</button>
                   <button className="btn btn-small btn-danger" disabled={savingId === request.id} onClick={() => respond(request.id, "rejected")}>Reject</button>
-                </div> : "Closed"}</td>
+                </div></td>
               </tr>
               {openOffer === request.id && request.status === "open" && <tr className="offer-table-row"><td colSpan="5"><form className="offer-form" onSubmit={(event) => {
                 event.preventDefault(); respond(request.id, "counteroffer", offer);
@@ -1212,6 +1245,93 @@ function WorkerDashboard({ user, onEditProfile }) {
           );
           })}
         </table>}
+      </div>
+    </div>
+  );
+}
+
+/* ---------- Page: worker completed jobs ---------- */
+/* All jobs this worker finished, as expandable cards like the
+   customer's My Requests cards (hover or tap to expand). Reached
+   from the "Completed jobs" button beside Profile in the header. */
+
+function WorkerCompletedJobsPage({ user, onBack }) {
+  const [jobs, setJobs] = useState([]);
+  const [reviews, setReviews] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [expandedId, setExpandedId] = useState(null);
+
+  useEffect(() => {
+    let current = true;
+    (async () => {
+      setLoading(true); setError("");
+      const [{ data, error: jobsError }, { data: myReviews, error: reviewsError }] = await Promise.all([
+        supabase.from("service_requests")
+          .select("id, service, description, area, city, urgency, scheduled_date, status, created_at")
+          .eq("accepted_by", user.id).eq("status", "completed")
+          .order("created_at", { ascending: false }),
+        supabase.from("service_reviews").select("request_id, rating, comment").eq("worker_id", user.id),
+      ]);
+      if (!current) return;
+      if (jobsError || reviewsError) setError(jobsError?.message || reviewsError?.message || "Could not load completed jobs.");
+      else {
+        setJobs(data || []);
+        setReviews(Object.fromEntries((myReviews || []).map((r) => [r.request_id, r])));
+      }
+      setLoading(false);
+    })();
+    return () => { current = false; };
+  }, [user.id]);
+
+  const stars = (rating) => {
+    const n = Math.max(0, Math.min(5, Number(rating) || 0));
+    return "★".repeat(n) + "☆".repeat(5 - n);
+  };
+
+  return (
+    <div className="page container animate-in">
+      {onBack && <button className="back" onClick={onBack}>← Back to dashboard</button>}
+      <h1 className="page-title">My completed jobs</h1>
+      <p className="intro">Every job you finished, with the rating and review the customer left. Hover over a card — or tap it — to expand it.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {loading && (<><SkeletonCard /><SkeletonCard /></>)}
+      {!loading && jobs.length === 0 && (
+        <div className="empty-state">
+          <h2>No completed jobs yet</h2>
+          <p>Jobs you finish will show up here with their ratings. Accept a live request from your dashboard to get started.</p>
+        </div>
+      )}
+      <div className="requests-grid">
+        {jobs.map((job) => {
+          const review = reviews[job.id];
+          const expanded = expandedId === job.id;
+          return (
+            <div
+              key={job.id}
+              className={`request-card request-card--completed${expanded ? " expanded" : ""}`}
+              onClick={() => setExpandedId(expanded ? null : job.id)}
+            >
+              <div className="request-card-head"><h3>{job.service}</h3><span className="status-pill completed">completed</span></div>
+              <p className="request-card-summary">{job.description}</p>
+              <p className="hint request-card-meta">{job.area}, {job.city}{job.scheduled_date ? ` · ${formatDate(job.scheduled_date)}` : ""} · {job.urgency}</p>
+              <p className="hint request-card-meta">{review ? `${stars(review.rating)} · ${review.rating}/5` : "No review left yet"}</p>
+              <div className="request-card-details" onClick={(e) => e.stopPropagation()}>
+                <p className="hint" style={{ marginTop: 12 }}>Requested on {new Date(job.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</p>
+                {review ? (
+                  <div className="review-submitted" style={{ marginTop: 10 }}>
+                    <strong>{stars(review.rating)}</strong>
+                    {review.comment && <p style={{ margin: "6px 0 0" }}>{review.comment}</p>}
+                    {!review.comment && <p className="hint" style={{ margin: "6px 0 0" }}>Rated {review.rating}/5, no written review.</p>}
+                  </div>
+                ) : (
+                  <p className="hint" style={{ marginTop: 10 }}>The customer has not left a rating for this job yet.</p>
+                )}
+              </div>
+              <p className="expand-hint">{expanded ? "Tap to collapse ↑" : "Hover or tap to expand ↓"}</p>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1319,7 +1439,7 @@ function ProfilePage({ user, onBack, onSignOut }) {
         </div>
       )}
 
-      <form className="form-card" onSubmit={save}>
+      <form className="form-card form-card--wide" onSubmit={save}>
         <h3>Edit profile</h3>
         <label>Full name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
         <label>Phone number<input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required /></label>
@@ -1329,8 +1449,8 @@ function ProfilePage({ user, onBack, onSignOut }) {
               <select value={skill} onChange={(e) => setSkill(e.target.value)}>
                 {WORKER_OPTIONS.map((o) => <option key={o.name} value={o.name}>{o.name}</option>)}
               </select>
+              <span className="hint">Choose one of the available professions — there is no custom option.</span>
             </label>
-            <p className="hint">Choose one of the available professions — there is no custom option.</p>
             <label>Area you work in<input value={area} onChange={(e) => setArea(e.target.value)} placeholder="e.g. Arera Colony, Bhopal" /></label>
             <button type="button" className="btn btn-small btn-outline" disabled={locating} onClick={async () => {
               setLocating(true); setError("");
@@ -1351,7 +1471,7 @@ function ProfilePage({ user, onBack, onSignOut }) {
       </form>
 
       {isWorker && (
-        <div style={{ marginTop: 24 }}>
+        <div className="profile-reviews" style={{ marginTop: 24 }}>
           <h3>Reviews</h3>
           {(stats.reviews || []).length === 0 && <p className="hint">No reviews yet — they will appear here after you complete jobs.</p>}
           {(stats.reviews || []).map((r, i) => (
@@ -1375,7 +1495,7 @@ function ProfilePage({ user, onBack, onSignOut }) {
 /* ---------- App ---------- */
 
 export default function App() {
-  const [view, setView] = useState("home"); // home | authChoice | login | role | customerSignup | worker | myRequests | profile
+  const [view, setView] = useState("home"); // home | authChoice | login | role | customerSignup | worker | myRequests | profile | completedJobs
   const [menuOpen, setMenuOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(() => window.localStorage.getItem("local-services-theme") === "dark");
   const [session, setSession] = useState(null);
@@ -1552,6 +1672,11 @@ export default function App() {
                 {view === "myRequests" ? "New request" : "My Requests"}
               </button>
             )}
+            {session && profile?.role === "worker" && (
+              <button className="btn btn-small" onClick={() => { setView(view === "completedJobs" ? "home" : "completedJobs"); setMenuOpen(false); }}>
+                {view === "completedJobs" ? "Dashboard" : "✓ Completed jobs"}
+              </button>
+            )}
             {session && (
               <button className="btn btn-small btn-outline" onClick={() => { setView("profile"); setMenuOpen(false); }}>
                 👤 Profile
@@ -1562,7 +1687,10 @@ export default function App() {
       </header>
 
       {session && profileLoading && <div className="page container"><p className="hint">Loading your account…</p></div>}
-      {session && !profileLoading && profile?.role === "worker" && view !== "profile" && <WorkerDashboard user={session.user} onEditProfile={() => setView("profile")} />}
+      {session && !profileLoading && profile?.role === "worker" && view !== "profile" && view !== "completedJobs" && <WorkerDashboard user={session.user} onEditProfile={() => setView("profile")} onViewCompletedJobs={() => setView("completedJobs")} />}
+      {session && !profileLoading && profile?.role === "worker" && view === "completedJobs" && (
+        <WorkerCompletedJobsPage user={session.user} onBack={() => setView("home")} />
+      )}
       {session && !profileLoading && !profile?.role && <div className="page container"><h1 className="page-title">Account role not found</h1><p className="intro">Your profile needs a customer or worker role before you can continue.</p></div>}
       {session && !profileLoading && profile?.role === "customer" && view === "myRequests" && (
         <CustomerRequestsPage user={session.user} onBack={() => setView("home")} />
@@ -1600,7 +1728,8 @@ export default function App() {
           <section className="hero">
             <div className="container hero-grid">
               <div>
-                <h1>Trusted local professionals, one tap away.</h1>
+                <p className="hero-eyebrow"><span className="hero-eyebrow-dot" /> Trusted local pros, near you</p>
+                <h1>Trusted local professionals, <span className="hero-accent">one tap away.</span></h1>
                 <p className="lead">
                   A digital marketplace for discovering and hiring nearby service providers — electricians,
                   cleaners, carpenters, and more. Customers connect directly with independent professionals,
@@ -1609,6 +1738,11 @@ export default function App() {
                 {!session && <div className="hero-actions">
                   <button className="btn" onClick={() => setView("authChoice")}>Get started</button>
                 </div>}
+                <div className="hero-trust">
+                  <div className="trust-item"><strong>6</strong><span>service categories</span></div>
+                  <div className="trust-item"><strong>25 km</strong><span>nearby matching</span></div>
+                  <div className="trust-item"><strong>★ 5</strong><span>star reviews after every job</span></div>
+                </div>
               </div>
               {!session && <BookingCard onRequireAuth={startBookingAuth} />}
             </div>
@@ -1621,7 +1755,7 @@ export default function App() {
           />}
 
           {/* Core services */}
-          <Section id="services" title="Core Services">
+          <Section id="services" title="Core Services" eyebrow="What we do">
             <div className="grid grid-3">
               {SERVICES.map((s) => <Card key={s.title} {...s} />)}
             </div>
@@ -1629,7 +1763,7 @@ export default function App() {
           </Section>
 
           {/* Booking workflow */}
-          <Section id="how" title="Booking Workflow"
+          <Section id="how" title="Booking Workflow" eyebrow="How it works"
             intro="Clear, predictable steps guide customers from task description to post-service feedback — minimizing friction and ensuring worker accountability.">
             <ol className="steps">
               {STEPS.map((s, i) => (
@@ -1643,7 +1777,7 @@ export default function App() {
           </Section>
 
           {/* Pricing */}
-          <Section id="pricing" title="Pricing & Urgency System" alt
+          <Section id="pricing" title="Pricing & Urgency System" alt eyebrow="Fair pricing"
             intro="We use a tiered pricing model based on booking urgency and worker quotations.">
             <Pricing />
           </Section>
