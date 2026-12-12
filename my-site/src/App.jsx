@@ -123,6 +123,14 @@ const distanceKm = (lat1, lng1, lat2, lng2) => {
   return 6371 * 2 * Math.asin(Math.sqrt(a));
 };
 const formatDistance = (km) => km == null ? null : km < 1 ? `${Math.round(km * 1000)} m away` : `${km.toFixed(1)} km away`;
+// Price a customer accepts for a reply. Both a counteroffer and a plain
+// worker acceptance store their price in offer_price (for a plain Accept
+// that is the worker's starting price at the moment they accepted), so
+// show that stored price — not the worker's current profile price, which
+// they may have edited since. starting_price is only a fallback for
+// acceptance rows created before that snapshot existed.
+const replyPrice = (r) => (r.status === "counteroffer" || r.status === "accepted") ? (r.offer_price ?? r.starting_price ?? null) : null;
+const acceptLabel = (r) => { const price = replyPrice(r); return price != null ? `Accept ₹${price}` : "Accept"; };
 // Worker initials for avatars — module level, so both the reply cards
 // AND the worker profile pop-up (which renders outside the card) can use it.
 // It used to live inside the request card, which crashed the whole page
@@ -860,7 +868,9 @@ function CustomerRequestsPage({ onBack, user }) {
                       {r.status === "counteroffer" && r.offer_price != null && (
                         <span className="reply-price">₹{r.offer_price}</span>
                       )}
-                      {r.status === "accepted" && <span className="reply-price">Accepted</span>}
+                      {r.status === "accepted" && (
+                        <span className="reply-price">{replyPrice(r) != null ? `₹${replyPrice(r)}` : "Accepted"}</span>
+                      )}
                     </div>
                     <p className="hint" style={{ margin: "8px 0 0" }}>
                       {r.avg_rating
@@ -872,8 +882,8 @@ function CustomerRequestsPage({ onBack, user }) {
                     </p>
                     {r.message && <p style={{ margin: "8px 0 0" }}>{r.message}</p>}
                     {r.status === "rejected" && <p className="hint" style={{ margin: "8px 0 0" }}>Offer withdrawn.</p>}
-                    {request.status === "open" && r.status === "counteroffer" && (
-                      <button className="btn btn-small" style={{ marginTop: 10 }} disabled={savingId === request.request_id} onClick={() => act(request.request_id, "accept_counteroffer", { p_request_id: request.request_id, p_worker_id: r.worker_id })}>Accept ₹{r.offer_price}</button>
+                    {request.status === "open" && (r.status === "counteroffer" || r.status === "accepted") && (
+                      <button className="btn btn-small" style={{ marginTop: 10 }} disabled={savingId === request.request_id} onClick={() => act(request.request_id, "accept_counteroffer", { p_request_id: request.request_id, p_worker_id: r.worker_id })}>{acceptLabel(r)}</button>
                     )}
                   </div>
                 ))}
@@ -965,11 +975,11 @@ function CustomerRequestsPage({ onBack, user }) {
                 <div>
                   <h4 style={{ margin: "0 0 8px" }}>Their offer on this request</h4>
                   <p style={{ margin: 0 }}>
-                    {profileWorker.reply.status === "counteroffer" && profileWorker.reply.offer_price != null ? `₹${profileWorker.reply.offer_price}` : profileWorker.reply.status === "accepted" ? "Accepted" : "No price quoted yet"}
+                    {replyPrice(profileWorker.reply) != null ? `₹${replyPrice(profileWorker.reply)}${profileWorker.reply.status === "accepted" ? " · starting price" : ""}` : profileWorker.reply.status === "accepted" ? "Accepted — no starting price set" : "No price quoted yet"}
                     {profileWorker.reply.message ? ` — ${profileWorker.reply.message}` : ""}
                   </p>
-                  {profileWorker.request.status === "open" && profileWorker.reply.status === "counteroffer" && (
-                    <button className="btn btn-small" style={{ marginTop: 10 }} disabled={savingId === profileWorker.request.request_id} onClick={() => { void act(profileWorker.request.request_id, "accept_counteroffer", { p_request_id: profileWorker.request.request_id, p_worker_id: profileWorker.reply.worker_id }).then(() => setProfileWorker(null)); }}>Accept ₹{profileWorker.reply.offer_price}</button>
+                  {profileWorker.request.status === "open" && (profileWorker.reply.status === "counteroffer" || profileWorker.reply.status === "accepted") && (
+                    <button className="btn btn-small" style={{ marginTop: 10 }} disabled={savingId === profileWorker.request.request_id} onClick={() => { void act(profileWorker.request.request_id, "accept_counteroffer", { p_request_id: profileWorker.request.request_id, p_worker_id: profileWorker.reply.worker_id }).then(() => setProfileWorker(null)); }}>{acceptLabel(profileWorker.reply)}</button>
                   )}
                 </div>
                 <div>
@@ -1081,7 +1091,8 @@ function WorkerDashboard({ user, onEditProfile, onViewCompletedJobs }) {
     const saveError = result.error;
     if (saveError) setError(saveError.message);
     else {
-      setNotice(status === "counteroffer" ? "Your counteroffer was sent." : `Request ${status}.`);
+      const myPrice = workerProfile?.starting_price ?? workerProfile?.pricing;
+      setNotice(status === "counteroffer" ? "Your counteroffer was sent." : status === "accepted" ? `Accepted at your starting price${myPrice ? ` (₹${myPrice})` : ""} — the customer will confirm.` : `Request ${status}.`);
       setOpenOffer(null);
       await loadRequests();
     }
@@ -1225,11 +1236,11 @@ function WorkerDashboard({ user, onEditProfile, onViewCompletedJobs }) {
                 <td><strong>{request.service}</strong><span className="table-subtext">{request.urgency}</span></td>
                 <td>{request.description}</td>
                 <td>{request.area}, {request.city}<span className="table-subtext">{request.scheduled_date ? formatDate(request.scheduled_date) : "Flexible date"}</span>{formatDistance(distanceKm(workerProfile?.latitude, workerProfile?.longitude, request.latitude, request.longitude)) && <span className="table-subtext">📍 {formatDistance(distanceKm(workerProfile?.latitude, workerProfile?.longitude, request.latitude, request.longitude))}</span>}</td>
-                <td>{response?.status === "counteroffer" ? `Offer sent · ₹${response.offer_price}` : response?.status || "Awaiting response"}
+                <td>{response?.status === "counteroffer" ? `Offer sent · ₹${response.offer_price}` : response?.status === "accepted" ? ((response.offer_price ?? price) ? `Accepted · ₹${response.offer_price ?? price} — waiting for customer` : "Accepted — waiting for customer") : response?.status || "Awaiting response"}
                   {response?.message && <span className="table-subtext">{response.message}</span>}
                 </td>
                 <td><div className="request-actions">
-                  <button className="btn btn-small" disabled={savingId === request.id} onClick={() => respond(request.id, "accepted")}>Accept</button>
+                  <button className="btn btn-small" disabled={savingId === request.id} onClick={() => respond(request.id, "accepted")}>{price ? `Accept · ₹${price}` : "Accept"}</button>
                   <button className="btn btn-small btn-outline" disabled={savingId === request.id} onClick={() => setOpenOffer(openOffer === request.id ? null : request.id)}>Bargain</button>
                   <button className="btn btn-small btn-danger" disabled={savingId === request.id} onClick={() => respond(request.id, "rejected")}>Reject</button>
                 </div></td>
